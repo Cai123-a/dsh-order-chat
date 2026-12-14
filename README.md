@@ -7,36 +7,37 @@
 | 层 | 技术 | 职责 |
 | --- | --- | --- |
 | 前端 | JavaScript / JSX、React、Vite | 对话、订单草稿确认、商品面板和扩展管理 |
-| 后端 | **JavaScript（ES Modules）、Node.js 24、Express、Zod** | 接收请求、校验输入、处理订单并加载扩展配置 |
-| AI 编排 | 官方 DeepSeek Harness TypeScript SDK、Cordis | 启动 DSH 运行时，连接模型并调度工具 |
-| 数据存储 | SQLite（Node.js 内置的 `node:sqlite`） | 保存订单、金额快照及 MCP、Skill 的配置和启用状态 |
+| 后端 | **Python 3.11+、FastAPI、Uvicorn、Pydantic** | 接收请求、校验输入、处理订单并管理扩展 |
+| AI 编排 | 官方 DeepSeek Harness Python SDK、Cordis、MCP Python SDK | 启动 DSH 运行时，加载 Skill，连接内置和外部工具 |
+| 数据存储 | SQLite（Python 标准库 `sqlite3`） | 保存订单、金额快照及 MCP、Skill 的配置和启用状态 |
 
 ## 项目架构
 
 ```mermaid
 flowchart LR
-    Web["React 对话与扩展管理"] -->|"发送消息、确认草稿、管理扩展"| Backend["Node.js / Express"]
-    Backend -->|"TypeScript SDK · stdio"| Harness["DSH sdk-minimal"]
+    Web["React 对话与扩展管理"] -->|"发送消息、确认草稿、管理扩展"| Backend["Python / FastAPI"]
+    Backend -->|"Python SDK · stdio"| Harness["DSH sdk-minimal"]
     Harness <-->|"模型请求与工具调用"| Model["DeepSeek 模型"]
-    Harness -->|"调用内置工具"| Orders["订单业务模块"]
+    Harness -->|"MCP · stdio"| Tools["Python 订单工具"]
+    Tools -->|"生成草稿、查询订单"| Orders["Python 订单业务模块"]
     Harness -->|"调用 MCP 工具、加载 Skill"| Extensions["MCP 服务和 Skill"]
     Backend -->|"确认订单"| Orders
     Backend -->|"读写扩展配置"| DB[("SQLite")]
     Orders -->|"读写订单"| DB
-    DB -->|"提供已启用的 Skill"| Harness
+    Backend -->|"提供本轮启用的扩展"| Harness
 ```
 
 ### 对话编排
 
-浏览器在本地保存当前对话，并随每条新消息发送最近十条历史。Express 校验输入和读取已启用的扩展配置。DSH 模式下，后端通过 SDK 为每轮启动一个 `sdk-minimal` 进程，等待该轮结束后关闭进程。DSH 负责调用模型、执行模型选中的工具，并将工具结果交回模型生成回复。
+浏览器在本地保存当前对话，并随每条新消息发送最近十条历史。FastAPI 校验输入和读取已启用的扩展配置。DSH 模式下，后端通过 Python SDK 为每轮启动一个 `sdk-minimal` 进程，等待该轮结束后关闭进程。DSH 负责调用模型、执行模型选中的工具，并将工具结果交回模型生成回复。
 
-项目通过 Cordis 配置挂载内置订单工具和已启用的扩展。订单助手可调用 `list_products` 查看商品与价格，调用 `create_order_draft` 生成草稿，以及通过 `get_order` 或 `list_orders` 查询已确认订单。默认的 Shell、文件和目录操作工具在这个配置中处于停用状态。
+内置订单工具由 Python MCP 服务以 `OrderChat` 命名空间提供。订单助手可调用 `list_products` 查看商品与价格，调用 `create_order_draft` 生成草稿，以及通过 `get_order` 或 `list_orders` 查询已确认订单。工具进程和 FastAPI 共用订单业务模块与数据库。Cordis 挂载内置工具和已启用的扩展，默认的 Shell、文件和目录操作工具处于停用状态。
 
 ### 订单与数据
 
-订单先进入草稿状态。业务模块按目录校验 SKU 和数量，将每项金额按人民币分计算并写入 SQLite。用户在页面点击 **确认下单** 后，Express 将草稿标记为已确认。重复确认会返回同一笔订单，查询只返回已确认的订单。记录保留商品和金额快照，后续调整商品目录时仍可查询下单时的数据。
+订单先进入草稿状态。业务模块按目录校验 SKU 和数量，将每项金额按人民币分计算并写入 SQLite。用户在页面点击 **确认下单** 后，FastAPI 将草稿标记为已确认。重复确认会返回同一笔订单，查询只返回已确认的订单。记录保留商品和金额快照，后续调整商品目录时仍可查询下单时的数据。
 
-订单和扩展配置保存在 `backend/data/orders.sqlite`，DSH 会话日志保存在 `backend/data/dsh/`。浏览器对话、本地业务数据与 DSH 运行记录各自有独立的存储位置。启用 DSH 模式后，DSH 会将对话上下文发送至配置的模型服务。
+订单和扩展配置保存在 `backend/data/orders.sqlite`，Python 后端可以直接读取旧版创建的数据库。DSH 会话日志保存在 `backend/data/dsh/`。启用 DSH 模式后，DSH 会将对话上下文发送至配置的模型服务。
 
 ### 扩展设计
 
@@ -44,10 +45,26 @@ flowchart LR
 
 ## 快速开始
 
-使用 **Node.js 24 LTS（24.9 或更新版本）** 和 npm。在项目根目录执行：
+后端使用 **Python 3.11+**，推荐 Python 3.12。前端使用 **Node.js 24 LTS** 和 npm。
+
+在项目根目录创建并激活 Python 虚拟环境。Windows PowerShell：
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+```
+
+macOS / Linux：
 
 ```bash
-node -v
+python3 -m venv .venv
+source .venv/bin/activate
+```
+
+安装依赖并启动：
+
+```bash
+python -m pip install -r backend/requirements.txt
 npm ci
 npm run dev
 ```
@@ -79,11 +96,11 @@ DSH_MODEL=deepseek-flash
 | `DEEPSEEK_API_KEY` | 空 | 后端读取的 DeepSeek 凭据 |
 | `DSH_MODEL` | `deepseek-flash` | DSH 调用的模型 ID |
 | `DEEPSEEK_BASE_URL` | 官方地址 | 自定义服务须兼容 Anthropic Messages，例如 `http://127.0.0.1:9000` |
-| `API_PORT` | `3030` | Express 本地端口 |
+| `API_PORT` | `3030` | FastAPI 本地端口 |
 | `WEB_PORT` | `5173` | Vite 本地端口 |
 | `DSH_TIMEOUT_MS` | `45000` | 单次 DSH 对话的超时阈值，单位为毫秒 |
 
-`@deepseek-ai/dsh` 和 `@deepseek-ai/dsh-sdk-client` 固定为 `0.2.2-rc.5`，随 npm 依赖安装。升级时一起更新 DSH、SDK 和工具注册包，然后重新跑集成测试。[DeepSeek Harness 官方仓库](https://github.com/deepseek-ai/deepseek-harness) · [TypeScript SDK](https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/sdk/client) · [DeepSeek Messages API](https://api-docs.deepseek.com/guides/anthropic_api/)
+`deepseek-harness-sdk` 固定为 `0.2.3a3`，随 Python 依赖安装匹配的 DSH 运行时。升级 SDK 后可运行 `npm run test:dsh` 验证工具与 Skill 的接入。`npm` 负责 React 前端依赖与联合启动脚本。[DeepSeek Harness 官方仓库](https://github.com/deepseek-ai/deepseek-harness) · [Python SDK](https://github.com/deepseek-ai/deepseek-harness/tree/master/python/sdk) · [DeepSeek Messages API](https://api-docs.deepseek.com/guides/anthropic_api/)
 
 ## 扩展管理
 
@@ -101,7 +118,7 @@ DSH_MODEL=deepseek-flash
 {"Authorization": "Bearer ${MCP_SERVICE_TOKEN}"}
 ```
 
-设置或修改 `.env` 后重启后端。用仓库内的模拟 MCP 试用时，选择 stdio，命令填 `node`，参数填 `backend/test/mcp-fixture.js` 的绝对路径。该服务提供 `lookup` 工具。Windows 上也可以把 Node 可执行文件的绝对路径作为命令。
+设置或修改 `.env` 后重启后端。用仓库内的模拟 MCP 试用时，选择 stdio，命令填虚拟环境中 Python 可执行文件的绝对路径，参数填 `backend/test/mcp_fixture.py` 的绝对路径。该服务提供 `lookup` 工具。
 
 本后台随项目监听本机回环地址。stdio 服务以运行后端的用户身份启动，MCP 工具的业务权限由服务自己控制。仅接入你信任的服务。测试连接只读取服务身份和工具列表。
 
@@ -127,14 +144,13 @@ DSH 会让模型发现并按需加载可自动调用的 Skill。也可在对话�
 | 路径 | 用途 |
 | --- | --- |
 | `frontend/src/` | 对话页面、订单草稿和扩展管理 |
-| `backend/src/app.js` | Express 请求处理与环境配置 |
-| `backend/src/orders.js` | 商品目录、金额校验和订单存储 |
-| `backend/src/dsh.js` | SDK 进程生命周期和对话调用 |
-| `backend/src/order-tools.js` | DSH 插件及工具定义 |
+| `backend/src/app.py`、`backend/src/settings.py` | FastAPI 请求处理与环境配置 |
+| `backend/src/orders.py`、`backend/src/database.py` | 商品和定价、订单存储与 SQLite 表结构 |
+| `backend/src/dsh.py` | Python SDK 进程生命周期、对话和扩展装配 |
+| `backend/src/order_tools.py` | Python MCP 服务和内置订单工具 |
 | `backend/src/order-tools.patch.yml` | DSH profile 覆盖及订单助手提示词 |
-| `backend/src/extensions.js` | MCP 和 Skill 的配置校验与持久化 |
-| `backend/src/mcp.js`、`backend/src/installed-skills.js` | MCP 连接配置与测试、已启用 Skill 的注册 |
-| `backend/src/demo.js` | 无密钥演示 |
+| `backend/src/extensions.py`、`backend/src/mcp.py` | 扩展配置校验、持久化及 MCP 连接测试 |
+| `backend/src/demo.py` | 无密钥演示 |
 
 ```bash
 npm test          # 订单服务、演示 HTTP 流程和扩展管理
@@ -143,6 +159,6 @@ npm run build     # 生成 frontend/dist
 npm start         # 本机预览构建后的前端和 API
 ```
 
-复用项目时，可以在 `orders.js` 替换商品目录与订单存储，在 `order-tools.js` 注册业务工具，再按业务调整提示词。默认服务面向本地单用户开发。
+复用项目时，可以在 `orders.py` 替换商品目录与订单存储，在 `order_tools.py` 注册业务工具，再按业务调整提示词。默认服务面向本地单用户开发。
 
 本项目使用 [MIT License](LICENSE)。

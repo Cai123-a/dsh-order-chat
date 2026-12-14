@@ -1,0 +1,60 @@
+import os
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from dotenv import load_dotenv
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+
+@dataclass(frozen=True)
+class Config:
+    filename: Path
+    mode: str = "demo"
+    model: str = "deepseek-flash"
+    api_key: str = ""
+    base_url: str | None = None
+    port: int = 3030
+    timeout_ms: int = 45000
+
+
+def read_config(env: Mapping[str, str] | None = None) -> Config:
+    if env is None:
+        load_dotenv(PROJECT_ROOT / ".env", override=False, interpolate=False)
+        env = os.environ
+    key = env.get("DEEPSEEK_API_KEY", "").strip()
+    mode = env.get("CHAT_MODE", "").strip() or "auto"
+    if mode == "auto":
+        mode = "dsh" if key else "demo"
+    if mode not in {"demo", "dsh"}:
+        raise ValueError("CHAT_MODE 须为 auto、demo 或 dsh。")
+    if mode == "dsh" and not key:
+        raise ValueError("CHAT_MODE=dsh 需要在 .env 配置 DEEPSEEK_API_KEY。")
+    base_url = env.get("DEEPSEEK_BASE_URL", "").strip() or None
+    if base_url:
+        url = urlsplit(base_url)
+        if url.scheme not in {"http", "https"} or not url.hostname or url.username or url.password:
+            raise ValueError("DEEPSEEK_BASE_URL 须使用不含凭据的 HTTP(S) 地址。")
+    port = int(env.get("API_PORT") or 3030)
+    timeout_ms = int(env.get("DSH_TIMEOUT_MS") or 45000)
+    if not (1 <= port <= 65535 and 1000 <= timeout_ms <= 120000):
+        raise ValueError("API_PORT 或 DSH_TIMEOUT_MS 超出有效范围。")
+    return Config(
+        filename=PROJECT_ROOT / "backend" / "data" / "orders.sqlite",
+        mode=mode,
+        model=env.get("DSH_MODEL", "").strip() or "deepseek-flash",
+        api_key=key,
+        base_url=base_url,
+        port=port,
+        timeout_ms=timeout_ms,
+    )
+
+
+def runtime_environment() -> dict[str, str]:
+    keys = {
+        "PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "HOME", "USERPROFILE",
+        "TMP", "TEMP", "TMPDIR", "LANG", "LC_ALL", "LOCALAPPDATA", "APPDATA",
+    }
+    return {key: value for key, value in os.environ.items() if key.upper() in keys}

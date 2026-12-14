@@ -3,14 +3,14 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "workspaces": ["backend", "frontend"],
+  "workspaces": ["frontend"],
   "engines": { "node": ">=24.9.0" },
   "scripts": {
-    "dev": "concurrently -k -n API,WEB \"npm run dev -w backend\" \"npm run dev -w frontend\"",
+    "dev": "concurrently -k -n API,WEB \"python -m backend --reload\" \"npm run dev -w frontend\"",
     "build": "npm run build -w frontend",
-    "start": "concurrently -k -n API,WEB \"npm run start -w backend\" \"npm run preview -w frontend\"",
-    "test": "npm run test -w backend",
-    "test:dsh": "npm run test:dsh -w backend"
+    "start": "concurrently -k -n API,WEB \"python -m backend\" \"npm run preview -w frontend\"",
+    "test": "python -m unittest backend.test.test_app -v",
+    "test:dsh": "python -m unittest backend.test.test_dsh -v"
   },
   "devDependencies": { "concurrently": "^9.2.1" }
 }

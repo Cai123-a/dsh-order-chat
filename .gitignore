@@ -4,5 +4,9 @@ dist/
 .env.*
 !.env.example
 backend/data/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
 *.log
 .DS_Store

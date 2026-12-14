@@ -19,7 +19,13 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
       - run: npm ci
+      - run: python -m pip install -r backend/requirements.txt
       - run: npm test
       - run: npm run test:dsh
       - run: npm run build
