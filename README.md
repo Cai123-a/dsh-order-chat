@@ -1,6 +1,8 @@
 # DSH 订单对话脚手架
 
-一个前后端分离的 AI 订单助手。用户可以用中文查看商品目录、生成订单草稿，并查询已确认的订单。项目展示如何用 DeepSeek Harness（DSH）把模型、业务工具和可安装的扩展接到同一个对话流程。
+一个以 **Python + FastAPI** 为后端、**React + Vite** 为前端的 AI 订单对话脚手架。后端使用官方 **DeepSeek Harness Python SDK** 编排对话和工具调用，通过 SQLite 保存订单与扩展配置。用户可以用中文查看商品、准备订单并查询已确认订单，也可以在管理界面接入自己的 MCP 服务和 Skill。
+
+[快速开始](#快速开始) · [项目架构](#项目架构) · [扩展管理](#扩展管理)
 
 ## 技术栈
 
@@ -16,7 +18,7 @@
 ```mermaid
 flowchart LR
     Web["React 对话与扩展管理"] -->|"发送消息、确认草稿、管理扩展"| Backend["Python / FastAPI"]
-    Backend -->|"Python SDK · stdio"| Harness["DSH sdk-minimal"]
+    Backend -->|"通过 Python SDK 启动并装配扩展"| Harness["DSH sdk-minimal"]
     Harness <-->|"模型请求与工具调用"| Model["DeepSeek 模型"]
     Harness -->|"MCP · stdio"| Tools["Python 订单工具"]
     Tools -->|"生成草稿、查询订单"| Orders["Python 订单业务模块"]
@@ -24,7 +26,6 @@ flowchart LR
     Backend -->|"确认订单"| Orders
     Backend -->|"读写扩展配置"| DB[("SQLite")]
     Orders -->|"读写订单"| DB
-    Backend -->|"提供本轮启用的扩展"| Harness
 ```
 
 ### 对话编排
@@ -41,11 +42,11 @@ flowchart LR
 
 ### 扩展设计
 
-扩展管理界面负责安装、启停和卸载。扩展默认停用，启用后从下一轮 DSH 对话生效。MCP 提供模型可执行的工具，每项工具使用服务标识作为命名空间。Skill 提供可以按需加载的 Markdown 指令，适合约定业务步骤和回复格式。两类扩展共用同一套配置存储，订单确认仍由后端业务模块处理。
+扩展管理支持安装、启停和卸载。扩展安装后默认停用，启用后从下一轮 DSH 对话生效。MCP 适合接入库存、物流等能够查询或执行操作的服务。Skill 适合把业务步骤、回复格式和领域约定整理成可复用的 Markdown 指令。
 
 ## 快速开始
 
-后端使用 **Python 3.11+**，推荐 Python 3.12。前端使用 **Node.js 24 LTS** 和 npm。
+后端使用 **Python 3.11+**，推荐 Python 3.12。前端使用 **Node.js 24 LTS（24.9 或更新版本）** 和 npm。
 
 在项目根目录创建并激活 Python 虚拟环境。Windows PowerShell：
 
@@ -61,7 +62,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 ```
 
-安装依赖并启动：
+激活虚拟环境后，安装依赖并启动前后端：
 
 ```bash
 python -m pip install -r backend/requirements.txt
@@ -69,11 +70,11 @@ npm ci
 npm run dev
 ```
 
-打开 [http://127.0.0.1:5173](http://127.0.0.1:5173)。后端默认监听 `127.0.0.1:3030`，前端开发服务器代理后端请求。首次启动会自动建表。
+打开 [http://127.0.0.1:5173](http://127.0.0.1:5173)。Vite 会把请求代理到本机 Python 服务。首次启动会自动建表。只启动后端时，激活虚拟环境后运行 `python -m backend`，服务默认监听 `127.0.0.1:3030`。
 
 如果端口已被占用或被 Windows 保留，可在 `.env` 设置 `WEB_PORT=3175` 后重启，使用新端口访问页面。
 
-没有配置 API Key 时，页面显示「演示模式」，使用本地规则处理示例请求。可以按以下顺序体验：
+默认配置下，未填写 API Key 时会进入「演示模式」，用本地规则处理示例请求。可以按以下顺序体验：
 
 1. 发送「查看商品目录」。
 2. 发送「帮我下单 2 个无线鼠标」。
@@ -143,14 +144,13 @@ DSH 会让模型发现并按需加载可自动调用的 Skill。也可在对话�
 
 | 路径 | 用途 |
 | --- | --- |
-| `frontend/src/` | 对话页面、订单草稿和扩展管理 |
-| `backend/src/app.py`、`backend/src/settings.py` | FastAPI 请求处理与环境配置 |
-| `backend/src/orders.py`、`backend/src/database.py` | 商品和定价、订单存储与 SQLite 表结构 |
-| `backend/src/dsh.py` | Python SDK 进程生命周期、对话和扩展装配 |
-| `backend/src/order_tools.py` | Python MCP 服务和内置订单工具 |
-| `backend/src/order-tools.patch.yml` | DSH profile 覆盖及订单助手提示词 |
-| `backend/src/extensions.py`、`backend/src/mcp.py` | 扩展配置校验、持久化及 MCP 连接测试 |
-| `backend/src/demo.py` | 无密钥演示 |
+| [`frontend/src/`](frontend/src/) | 对话页面、订单草稿和扩展管理 |
+| [`app.py`](backend/src/app.py)、[`settings.py`](backend/src/settings.py) | FastAPI 请求处理与环境配置 |
+| [`orders.py`](backend/src/orders.py)、[`database.py`](backend/src/database.py) | 商品和定价、订单存储与 SQLite 表结构 |
+| [`dsh.py`](backend/src/dsh.py)、[`order-tools.patch.yml`](backend/src/order-tools.patch.yml) | Python SDK 对话编排、扩展装配与订单助手提示词 |
+| [`order_tools.py`](backend/src/order_tools.py) | Python MCP 服务和内置订单工具 |
+| [`extensions.py`](backend/src/extensions.py)、[`mcp.py`](backend/src/mcp.py) | 扩展配置校验、持久化及 MCP 连接测试 |
+| [`demo.py`](backend/src/demo.py) | 无密钥演示 |
 
 ```bash
 npm test          # 订单服务、演示 HTTP 流程和扩展管理
