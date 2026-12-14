@@ -18,6 +18,7 @@ class Config:
     base_url: str | None = None
     port: int = 3030
     timeout_ms: int = 45000
+    admin_token: str = ""
 
 
 def read_config(env: Mapping[str, str] | None = None) -> Config:
@@ -49,6 +50,7 @@ def read_config(env: Mapping[str, str] | None = None) -> Config:
         base_url=base_url,
         port=port,
         timeout_ms=timeout_ms,
+        admin_token=env.get("STORE_ADMIN_TOKEN", "").strip(),
     )
 
 

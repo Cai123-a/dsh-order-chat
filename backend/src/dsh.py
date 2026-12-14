@@ -102,7 +102,7 @@ def _run_turn(home: Path, patch: Path, env: dict, config: Config, turn_id: str, 
     return reply
 
 
-def dsh_reply(message: str, history: list[dict], turn_id: str, config: Config, extensions: list[dict]) -> dict:
+def dsh_reply(message: str, history: list[dict], turn_id: str, config: Config, extensions: list[dict], customer_id: str) -> dict:
     home = config.filename.parent / "dsh"
     home.mkdir(parents=True, exist_ok=True)
     skills = [extension for extension in extensions if extension["kind"] == "skill"]
@@ -119,7 +119,8 @@ def dsh_reply(message: str, history: list[dict], turn_id: str, config: Config, e
     builtin = {
         "transport": "stdio", "command": sys.executable, "args": ["-m", "backend.src.order_tools"],
         "cwd": str(PROJECT_ROOT),
-        "env": {**runtime_environment(), "PYTHONUTF8": "1", "ORDER_CHAT_DB": str(config.filename), "ORDER_CHAT_TURN": turn_id},
+        "env": {**runtime_environment(), "PYTHONUTF8": "1", "ORDER_CHAT_DB": str(config.filename),
+                "ORDER_CHAT_TURN": turn_id, "ORDER_CHAT_CUSTOMER": customer_id},
     }
     mcp_rows = [_apply_mcp("order-tools", "OrderChat", builtin, env)]
     for extension in extensions:

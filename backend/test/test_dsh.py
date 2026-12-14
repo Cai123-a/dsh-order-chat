@@ -11,7 +11,7 @@ from backend.src.settings import Config
 
 from .fixtures import FixtureServer
 from .mcp_fixture import RESULT
-from .test_app import SKILL
+from .test_app import SKILL, checkout_payload
 
 
 class DshTests(unittest.TestCase):
@@ -29,7 +29,7 @@ class DshTests(unittest.TestCase):
         self.assertIsNotNone(draft, json.dumps(fixture.requests[-1], ensure_ascii=False))
         self.assertEqual(draft["totalCents"], 17800)
         self.assertEqual(client.get("/api/orders").json()["orders"], [])
-        order = client.post(f"/api/drafts/{draft['id']}/confirm", json={}).json()["order"]
+        order = client.post("/api/checkout", json=checkout_payload(client, draft["id"])).json()["order"]
 
         number = order["orderNo"]
         fixture.tool("mcp__OrderChat__get_order", {"order_no": number})

@@ -1,20 +1,15 @@
 import json
 import sqlite3
+from hashlib import sha256
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated
+from uuid import uuid4
 
 from pydantic import BaseModel, Field, StringConstraints, TypeAdapter, ValidationError
 
 from .database import connect
-
-CATALOG = (
-    {"sku": "KB-01", "name": "机械键盘", "priceCents": 29900},
-    {"sku": "MS-01", "name": "无线鼠标", "priceCents": 8900},
-    {"sku": "ST-01", "name": "桌面支架", "priceCents": 12900},
-    {"sku": "HD-01", "name": "降噪耳机", "priceCents": 45900},
-)
-PRODUCTS = {product["sku"]: product for product in CATALOG}
+from .errors import ApiError
 
 
 class OrderError(ValueError):
@@ -26,8 +21,13 @@ class OrderItem(BaseModel):
     quantity: Annotated[int, Field(strict=True, ge=1, le=99)]
 
 
-OrderItems = Annotated[list[OrderItem], Field(min_length=1, max_length=len(CATALOG))]
+MAX_ORDER_LINES = 40
+OrderItems = Annotated[list[OrderItem], Field(min_length=1, max_length=MAX_ORDER_LINES)]
 ITEMS_ADAPTER = TypeAdapter(OrderItems)
+STAGES = {
+    "pending_payment": "待付款", "paid": "待发货", "shipped": "待收货",
+    "completed": "已完成", "cancelled": "已取消", "confirmed": "旧版订单",
+}
 
 
 def utc_now() -> str:
@@ -42,73 +42,178 @@ def _order(row: sqlite3.Row | None) -> dict | None:
         "orderNo": row["order_no"],
         "items": json.loads(row["items"]),
         "totalCents": row["total_cents"],
-        "status": "confirmed" if row["confirmed_at"] else "draft",
+        "status": row["stage"] or ("confirmed" if row["confirmed_at"] else "draft"),
         "createdAt": row["created_at"],
         "confirmedAt": row["confirmed_at"],
+        "shippingCents": row["shipping_cents"],
+        "discountCents": row["discount_cents"],
+        "delivery": json.loads(row["delivery"]) if row["delivery"] else None,
+        "tracking": json.loads(row["tracking"]) if row["tracking"] else None,
     }
 
 
+def public_order(order: dict | None) -> dict | None:
+    if order is None:
+        return None
+    return {key: value for key, value in order.items() if key != "delivery"}
+
+
+def _lines(db: sqlite3.Connection, items: list) -> list[dict]:
+    try:
+        items = ITEMS_ADAPTER.validate_python(items)
+    except ValidationError as error:
+        raise OrderError("请选择商品，每项数量须为 1–99 的整数。") from error
+    quantities: dict[str, int] = {}
+    for item in items:
+        quantity = quantities.get(item.sku, 0) + item.quantity
+        if quantity > 99:
+            raise OrderError("每种商品最多购买 99 件。")
+        quantities[item.sku] = quantity
+    lines = []
+    for sku, quantity in sorted(quantities.items()):
+        product = db.execute("SELECT * FROM products WHERE sku=? AND active=1", (sku,)).fetchone()
+        if product is None:
+            raise OrderError(f"商品 {sku} 不存在或已下架。")
+        if product["stock"] < quantity:
+            raise OrderError(f"{product['name']}库存不足，剩余 {product['stock']} 件。")
+        price = product["price_cents"]
+        lines.append({"sku": sku, "name": product["name"], "quantity": quantity,
+                      "priceCents": price, "subtotalCents": price * quantity})
+    return lines
+
+
+def quote(lines: list[dict], coupon: str) -> dict:
+    subtotal = sum(line["subtotalCents"] for line in lines)
+    if coupon and (coupon != "WELCOME10" or subtotal < 10000):
+        raise ApiError("优惠码 WELCOME10 适用于商品金额满 ¥100 的订单。")
+    shipping = 1000 if 0 < subtotal < 29900 else 0
+    discount = 1000 if coupon else 0
+    key = sha256(json.dumps([lines, coupon], sort_keys=True).encode()).hexdigest()
+    return {"items": lines, "subtotalCents": subtotal, "shippingCents": shipping,
+            "discountCents": discount, "totalCents": subtotal + shipping - discount, "version": key}
+
+
 class Orders:
-    def __init__(self, filename: Path):
+    def __init__(self, filename: Path, customer_id: str | None = None):
         self.filename = filename
+        self.customer_id = customer_id
 
     def create_draft(self, draft_id: str, items: list) -> dict:
-        try:
-            items = ITEMS_ADAPTER.validate_python(items)
-        except ValidationError as error:
-            raise OrderError("请选择目录中的商品，每项数量须为 1–99 的整数。") from error
-        quantities: dict[str, int] = {}
-        for item in items:
-            quantity = quantities.get(item.sku, 0) + item.quantity
-            if quantity > 99:
-                raise OrderError("每种商品最多购买 99 件。")
-            quantities[item.sku] = quantity
-        lines = []
-        for sku, quantity in quantities.items():
-            product = PRODUCTS.get(sku)
-            if product is None:
-                raise OrderError(f"目录中没有商品 {sku}。")
-            lines.append({**product, "quantity": quantity, "subtotalCents": product["priceCents"] * quantity})
-        total = sum(line["subtotalCents"] for line in lines)
         order_no = "ORD-" + draft_id.replace("-", "")[:12].upper()
         with connect(self.filename) as db:
+            lines = _lines(db, items)
+            total = quote(lines, "")["subtotalCents"]
             db.execute(
                 """
-                INSERT INTO orders(id, order_no, items, total_cents, created_at)
-                VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING
+                INSERT INTO orders(id, order_no, items, total_cents, created_at, customer_id)
+                VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING
                 """,
-                (draft_id, order_no, json.dumps(lines, ensure_ascii=False), total, utc_now()),
+                (draft_id, order_no, json.dumps(lines, ensure_ascii=False), total, utc_now(), self.customer_id),
             )
             return _order(db.execute("SELECT * FROM orders WHERE id = ?", (draft_id,)).fetchone())
 
     def draft(self, draft_id: str) -> dict | None:
         with connect(self.filename) as db:
             return _order(db.execute(
-                "SELECT * FROM orders WHERE id = ? AND confirmed_at IS NULL", (draft_id,)
+                "SELECT * FROM orders WHERE id = ? AND confirmed_at IS NULL AND (customer_id IS ? OR customer_id IS NULL)",
+                (draft_id, self.customer_id),
             ).fetchone())
 
-    def confirm(self, draft_id: str) -> dict | None:
+    def preview(self, coupon: str = "", draft_id: str | None = None) -> dict:
         with connect(self.filename) as db:
-            db.execute(
-                "UPDATE orders SET confirmed_at = ? WHERE id = ? AND confirmed_at IS NULL",
-                (utc_now(), draft_id),
+            items = self._checkout_items(db, draft_id)
+            return quote(_lines(db, items) if items else [], coupon)
+
+    def _checkout_items(self, db: sqlite3.Connection, draft_id: str | None) -> list:
+        if draft_id is None:
+            return [dict(row) for row in db.execute(
+                "SELECT sku, quantity FROM cart_items WHERE customer_id=? ORDER BY sku", (self.customer_id,),
+            )]
+        existing = db.execute(
+            "SELECT * FROM orders WHERE id=? AND (customer_id IS ? OR customer_id IS NULL)", (draft_id, self.customer_id),
+        ).fetchone()
+        if existing is None or existing["confirmed_at"]:
+            raise ApiError("订单草稿不存在或已提交。", 404)
+        return json.loads(existing["items"])
+
+    def submit(self, key: str, expected: str, delivery: dict, coupon: str, draft_id: str | None = None) -> dict:
+        with connect(self.filename) as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute(
+                "SELECT * FROM orders WHERE customer_id=? AND checkout_key=?", (self.customer_id, key),
+            ).fetchone()
+            if existing is not None:
+                if draft_id and existing["id"] != draft_id:
+                    raise ApiError("结算请求已用于另一笔订单。", 409)
+                return _order(existing)
+            items = self._checkout_items(db, draft_id)
+            if not items:
+                raise ApiError("购物车为空。", 409)
+            result = quote(_lines(db, items), coupon)
+            if result["version"] != expected:
+                raise ApiError("商品价格或数量有变化，请核对最新结算金额。", 409)
+            for item in result["items"]:
+                db.execute("UPDATE products SET stock=stock-? WHERE sku=?", (item["quantity"], item["sku"]))
+            now = utc_now()
+            identifier = draft_id or str(uuid4())
+            values = (
+                json.dumps(result["items"], ensure_ascii=False), result["totalCents"],
+                now, self.customer_id, key, json.dumps(delivery, ensure_ascii=False),
+                result["shippingCents"], result["discountCents"],
             )
-            return _order(db.execute("SELECT * FROM orders WHERE id = ?", (draft_id,)).fetchone())
+            if draft_id:
+                row = db.execute(
+                    """UPDATE orders SET items=?, total_cents=?, confirmed_at=?, customer_id=?, checkout_key=?,
+                    delivery=?, shipping_cents=?, discount_cents=?, stage='pending_payment' WHERE id=? RETURNING *""",
+                    (*values, identifier),
+                ).fetchone()
+            else:
+                number = "ORD-" + identifier.replace("-", "")[:12].upper()
+                row = db.execute(
+                    """INSERT INTO orders(items, total_cents, confirmed_at, customer_id, checkout_key, delivery,
+                    shipping_cents, discount_cents, id, order_no, created_at, stage)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_payment') RETURNING *""",
+                    (*values, identifier, number, now),
+                ).fetchone()
+                db.execute("DELETE FROM cart_items WHERE customer_id=?", (self.customer_id,))
+            return _order(row)
 
     def get(self, order_no: str) -> dict | None:
         with connect(self.filename) as db:
             return _order(db.execute(
-                "SELECT * FROM orders WHERE order_no = ? AND confirmed_at IS NOT NULL",
-                (order_no.strip().upper(),),
+                """SELECT * FROM orders WHERE order_no = ? AND confirmed_at IS NOT NULL
+                AND (customer_id IS ? OR customer_id IS NULL)""",
+                (order_no.strip().upper(), self.customer_id),
             ).fetchone())
 
-    def recent(self, limit: int = 10) -> list[dict]:
+    def recent(self, limit: int = 50, *, admin: bool = False) -> list[dict]:
         with connect(self.filename) as db:
-            rows = db.execute(
-                """
-                SELECT * FROM orders WHERE confirmed_at IS NOT NULL
-                ORDER BY confirmed_at DESC, rowid DESC LIMIT ?
-                """,
-                (limit,),
-            )
+            sql = "SELECT * FROM orders WHERE confirmed_at IS NOT NULL"
+            args = (limit,) if admin else (self.customer_id, limit)
+            if not admin:
+                sql += " AND customer_id IS ?"
+            rows = db.execute(sql + " ORDER BY confirmed_at DESC, rowid DESC LIMIT ?", args)
             return [_order(row) for row in rows]
+
+    def transition(self, order_no: str, action: str, tracking: dict | None = None) -> dict:
+        previous, stage = {
+            "pay": ("pending_payment", "paid"), "cancel": ("pending_payment", "cancelled"),
+            "ship": ("paid", "shipped"), "receive": ("shipped", "completed"),
+        }[action]
+        with connect(self.filename) as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM orders WHERE order_no=? AND confirmed_at IS NOT NULL", (order_no,)).fetchone()
+            if row is None or (action != "ship" and row["customer_id"] != self.customer_id):
+                raise ApiError("订单不存在。", 404)
+            if row["stage"] == stage:
+                return _order(row)
+            if row["stage"] != previous:
+                raise ApiError("订单当前状态不支持此操作。", 409)
+            if action == "cancel":
+                for item in json.loads(row["items"]):
+                    db.execute("UPDATE products SET stock=stock+? WHERE sku=?", (item["quantity"], item["sku"]))
+            row = db.execute(
+                "UPDATE orders SET stage=?, tracking=COALESCE(?, tracking) WHERE id=? RETURNING *",
+                (stage, json.dumps(tracking, ensure_ascii=False) if tracking else None, row["id"]),
+            ).fetchone()
+            return _order(row)

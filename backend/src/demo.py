@@ -1,6 +1,7 @@
 import re
 
-from .orders import CATALOG, OrderError, Orders
+from .catalog import Catalog
+from .orders import STAGES, OrderError, Orders
 
 ALIASES = {
     "KB-01": "机械键盘|键盘",
@@ -35,17 +36,25 @@ def demo_reply(message: str, history: list[dict], turn_id: str, orders: Orders) 
         if order is None:
             return "没找到这笔已确认的订单，请核对订单号。"
         items = "、".join(f"{item['name']} × {item['quantity']}" for item in order["items"])
-        return f"订单 {order['orderNo']} 已确认。商品：{items}，合计 {_money(order['totalCents'])}。"
+        tracking = order["tracking"]
+        shipment = f" 物流：{tracking['carrier']} {tracking['number']}。" if tracking else ""
+        return f"订单 {order['orderNo']} · {STAGES[order['status']]}。商品：{items}，合计 {_money(order['totalCents'])}。{shipment}"
     if "订单" in message and re.search("查询|查看|最近|列出|我的|有哪些|查一下", message):
         recent = orders.recent(5)
         if not recent:
             return "目前还没有已确认的订单。可以先试试「帮我下单 2 个无线鼠标」。"
         return "\n".join(["最近的订单", *[
-            f"{order['orderNo']} · {_money(order['totalCents'])} · 已确认" for order in recent
+            f"{order['orderNo']} · {_money(order['totalCents'])} · {STAGES[order['status']]}" for order in recent
         ]])
-    if re.search("目录|商品|多少钱|价格|有什么", message) and not re.search("下单|购买|帮我买|创建订单", message):
+    catalog = Catalog(orders.filename).list()
+    if re.search("目录|商品|多少钱|价格|有什么|推荐|库存|预算", message) and not re.search("下单|购买|帮我买|创建订单|想买", message):
+        budget = re.search(r"([0-9]+)\s*(?:元|以内|以下)", message)
+        matches = [item for item in catalog if item["stock"] and (not budget or item["priceCents"] <= int(budget[1]) * 100)]
+        targeted = [item for item in matches if item["name"] in message or item["name"][-2:] in message or item["category"] in message]
+        if not matches:
+            return "当前没有符合预算且有库存的商品。"
         return "\n".join(["当前商品目录", *[
-            f"{item['name']}（{item['sku']}） · {_money(item['priceCents'])}" for item in CATALOG
+            f"{item['name']}（{item['sku']}） · {_money(item['priceCents'])} · 库存 {item['stock']} 件" for item in targeted or matches
         ]])
     previous = history[-1] if history else {}
     is_followup = previous.get("role") == "assistant" and "请告诉我商品名称" in previous["content"]
@@ -53,8 +62,13 @@ def demo_reply(message: str, history: list[dict], turn_id: str, orders: Orders) 
         number = r"([0-9]+|[一二两三四五六七八九十]{1,3})"
         unit = "[件个把台副套只]?"
         items = []
-        for sku, aliases in ALIASES.items():
-            name = f"(?:{aliases}|{sku})"
+        for item in catalog:
+            sku = item["sku"]
+            aliases = ALIASES.get(sku, "")
+            names = [re.escape(item["name"]), re.escape(sku)]
+            if aliases:
+                names.append(aliases)
+            name = "(?:" + "|".join(names) + ")"
             before = re.search(rf"{number}\s*{unit}\s*{name}", message, re.IGNORECASE)
             after = re.search(rf"{name}\s*(?:[×x*]\s*)?{number}\s*{unit}(?!-)", message, re.IGNORECASE)
             quantity = before or after

@@ -1,14 +1,24 @@
-# DSH 订单对话脚手架
+# DSH AI 桌面商城
 
-一个以 **Python + FastAPI** 为后端、**React + Vite** 为前端的 AI 订单对话脚手架。后端使用官方 **DeepSeek Harness Python SDK** 编排对话和工具调用，通过 SQLite 保存订单与扩展配置。用户可以用中文查看商品、准备订单并查询已确认订单，也可以在管理界面接入自己的 MCP 服务和 Skill。
+一个以 **Python + FastAPI** 为后端、**React + Vite** 为前端的单店 AI 商城。顾客可以浏览商品、加购、结算和追踪订单，运营人员可以管理商品库存、录入发货和安装 MCP、Skill。AI 导购通过 **DeepSeek Harness Python SDK** 查询实时商品和订单，帮顾客筛选商品并准备可结算的草稿。
 
-[快速开始](#快速开始) · [项目架构](#项目架构) · [扩展管理](#扩展管理)
+[快速开始](#快速开始) · [商城业务](#商城业务) · [项目架构](#项目架构) · [扩展管理](#扩展管理)
+
+## 商城业务
+
+| 顾客 | 运营 | AI 导购 |
+| --- | --- | --- |
+| 搜索商品、筛选分类、按价排序 | 新增或编辑商品、调整价格和可售库存、上下架 | 按用途和预算找商品，查询价格与库存 |
+| 加购、填写收货信息、应用优惠码并结算 | 查看订单、录入承运商和运单号 | 生成订单草稿，顾客可从对话进入结算 |
+| 模拟付款、取消待付款订单、查看物流并确认收货 | 安装、测试和启停 MCP 服务与 Skill | 按订单号查询状态和物流 |
+
+首次启动会导入四件示例商品。默认运费 ¥10，商品小计满 ¥299 免运费。优惠码 `WELCOME10` 在商品小计满 ¥100 时减 ¥10。付款由本地按钮模拟，发货时手工录入运单号。
 
 ## 技术栈
 
 | 层 | 技术 | 职责 |
 | --- | --- | --- |
-| 前端 | JavaScript / JSX、React、Vite | 对话、订单草稿确认、商品面板和扩展管理 |
+| 前端 | JavaScript / JSX、React、Vite | 商品、购物车、结算、订单、AI 导购与后台 |
 | 后端 | **Python 3.11+、FastAPI、Uvicorn、Pydantic** | 接收请求、校验输入、处理订单并管理扩展 |
 | AI 编排 | 官方 DeepSeek Harness Python SDK、Cordis、MCP Python SDK | 启动 DSH 运行时，加载 Skill，连接内置和外部工具 |
 | 数据存储 | SQLite（Python 标准库 `sqlite3`） | 保存订单、金额快照及 MCP、Skill 的配置和启用状态 |
@@ -17,13 +27,13 @@
 
 ```mermaid
 flowchart LR
-    Web["React 对话与扩展管理"] -->|"发送消息、确认草稿、管理扩展"| Backend["Python / FastAPI"]
+    Web["React 商城、AI 导购与运营后台"] -->|"浏览、结算、履约与管理"| Backend["Python / FastAPI"]
     Backend -->|"通过 Python SDK 启动并装配扩展"| Harness["DSH sdk-minimal"]
     Harness <-->|"模型请求与工具调用"| Model["DeepSeek 模型"]
     Harness -->|"MCP · stdio"| Tools["Python 订单工具"]
     Tools -->|"生成草稿、查询订单"| Orders["Python 订单业务模块"]
     Harness -->|"调用 MCP 工具、加载 Skill"| Extensions["MCP 服务和 Skill"]
-    Backend -->|"确认订单"| Orders
+    Backend -->|"购物车、结算、付款与履约"| Orders
     Backend -->|"读写扩展配置"| DB[("SQLite")]
     Orders -->|"读写订单"| DB
 ```
@@ -36,9 +46,11 @@ flowchart LR
 
 ### 订单与数据
 
-订单先进入草稿状态。业务模块按目录校验 SKU 和数量，将每项金额按人民币分计算并写入 SQLite。用户在页面点击 **确认下单** 后，FastAPI 将草稿标记为已确认。重复确认会返回同一笔订单，查询只返回已确认的订单。记录保留商品和金额快照，后续调整商品目录时仍可查询下单时的数据。
+顾客可以从购物车结算，也可以用 AI 生成的草稿结算。提交时，FastAPI 在同一个 SQLite 事务内重新校验商品、数量和结算预览版本，扣减可售库存并保存价格快照。重复提交同一个结算请求会返回同一笔订单。
 
-订单和扩展配置保存在 `backend/data/orders.sqlite`，Python 后端可以直接读取旧版创建的数据库。DSH 会话日志保存在 `backend/data/dsh/`。启用 DSH 模式后，DSH 会将对话上下文发送至配置的模型服务。
+订单从 **待付款 → 待发货 → 待收货 → 已完成** 流转。待付款订单还可以取消，库存随订单取消释放。访客购物车和订单通过当前浏览器的会话隔离，运营后台可以查看全部订单。收货信息在结算页填写，订单工具只向 DSH 返回商品、订单状态和物流等摘要。
+
+商品、购物车、订单和扩展配置保存在 `backend/data/orders.sqlite`。启动时会扩展旧版数据库表结构，旧订单保留在运营后台。DSH 会话日志保存在 `backend/data/dsh/`。启用 DSH 模式后，对话上下文会发送至配置的模型服务。
 
 ### 扩展设计
 
@@ -76,10 +88,12 @@ npm run dev
 
 默认配置下，未填写 API Key 时会进入「演示模式」，用本地规则处理示例请求。可以按以下顺序体验：
 
-1. 发送「查看商品目录」。
-2. 发送「帮我下单 2 个无线鼠标」。
-3. 检查商品和金额，点击「确认下单」，复制卡片上的正式订单号。
-4. 发送「查询最近订单」，也可以直接点击右侧订单编号查看该笔订单。
+1. 在商城选择商品加入购物车，或打开 **AI 导购**，发送「帮我下单 2 个无线鼠标」生成草稿。
+2. 进入结算页，填写测试收货信息并提交。到 **我的订单** 点击 **模拟付款**。
+3. 在 **运营后台 → 订单履约** 录入测试运单，再回到 **我的订单** 查看物流、确认收货。
+4. 回到导购，发送「查询最近订单」或带上刚生成的订单号。
+
+应用默认监听本机回环地址。可在 `.env` 设置 `STORE_ADMIN_TOKEN` 并重启，为商品运营、发货和扩展管理启用口令。未配置时可以直接操作本地演示后台。顾客订单与购物车绑定当前浏览器，适合单店本地运行。
 
 ## 接入 DeepSeek Harness
 
@@ -144,9 +158,9 @@ DSH 会让模型发现并按需加载可自动调用的 Skill。也可在对话�
 
 | 路径 | 用途 |
 | --- | --- |
-| [`frontend/src/`](frontend/src/) | 对话页面、订单草稿和扩展管理 |
+| [`storefront.jsx`](frontend/src/storefront.jsx)、[`admin.jsx`](frontend/src/admin.jsx) | 商城、结算、我的订单与运营后台 |
 | [`app.py`](backend/src/app.py)、[`settings.py`](backend/src/settings.py) | FastAPI 请求处理与环境配置 |
-| [`orders.py`](backend/src/orders.py)、[`database.py`](backend/src/database.py) | 商品和定价、订单存储与 SQLite 表结构 |
+| [`catalog.py`](backend/src/catalog.py)、[`cart.py`](backend/src/cart.py)、[`orders.py`](backend/src/orders.py) | 商品库存、购物车、结算与订单状态 |
 | [`dsh.py`](backend/src/dsh.py)、[`order-tools.patch.yml`](backend/src/order-tools.patch.yml) | Python SDK 对话编排、扩展装配与订单助手提示词 |
 | [`order_tools.py`](backend/src/order_tools.py) | Python MCP 服务和内置订单工具 |
 | [`extensions.py`](backend/src/extensions.py)、[`mcp.py`](backend/src/mcp.py) | 扩展配置校验、持久化及 MCP 连接测试 |
@@ -159,6 +173,6 @@ npm run build     # 生成 frontend/dist
 npm start         # 本机预览构建后的前端和 API
 ```
 
-复用项目时，可以在 `orders.py` 替换商品目录与订单存储，在 `order_tools.py` 注册业务工具，再按业务调整提示词。默认服务面向本地单用户开发。
+业务设计参考了 Saleor 将购物车信息汇总至结算的流程，以及 Medusa 在下单和取消时处理可售库存的思路。[Saleor Checkout](https://docs.saleor.io/developer/checkout/overview) · [Medusa Reservations Lifecycle](https://docs.medusajs.com/resources/commerce-modules/inventory/reservations-lifecycle)
 
 本项目使用 [MIT License](LICENSE)。

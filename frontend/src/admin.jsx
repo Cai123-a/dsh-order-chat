@@ -1,0 +1,131 @@
+import { useEffect, useRef, useState } from 'react';
+import { OrderCard, StoreError, price } from './storefront.jsx';
+
+const blank = { sku: '', name: '', category: '', description: '', priceCents: 100, stock: 0, active: true, imageUrl: '' };
+
+export function AdminAccess({ unlock }) {
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function submit(event) {
+    event.preventDefault();
+    const token = new FormData(event.currentTarget).get('token');
+    setBusy(true);
+    setError('');
+    try { await unlock(token.trim()); }
+    catch (failure) { setError(failure.message); }
+    finally { setBusy(false); }
+  }
+  return <section className="store-page"><form className="store-card store-form access-form" onSubmit={submit}>
+    <h2>运营后台</h2><StoreError text={error} />
+    <label>管理口令<input name="token" type="password" autoComplete="current-password" required /></label>
+    <button className="primary" disabled={busy} type="submit">进入后台</button>
+  </form></section>;
+}
+
+function ProductForm({ item, save, close, busy }) {
+  const isNew = !item.sku;
+  const form = useRef(null);
+  useEffect(() => { form.current?.scrollIntoView({ block: 'nearest' }); }, []);
+  function submit(event) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    void save({
+      sku: isNew ? fields.get('sku') : item.sku,
+      name: fields.get('name'), category: fields.get('category'), description: fields.get('description'),
+      priceCents: Math.round(Number(fields.get('price')) * 100), stock: Number(fields.get('stock')),
+      active: fields.has('active'), imageUrl: fields.get('imageUrl'),
+      ...(isNew ? {} : { expectedStock: item.stock }),
+    }, isNew);
+  }
+  return <form ref={form} className="store-form store-card" onSubmit={submit}>
+    <h2>{isNew ? '新增商品' : '编辑 ' + item.name}</h2>
+    {isNew && <label>商品编号<input name="sku" placeholder="例如 ACC-01" required maxLength={20} /></label>}
+    <label>商品名称<input name="name" defaultValue={item.name} maxLength={100} required /></label>
+    <label>商品分类<input name="category" defaultValue={item.category} maxLength={100} required /></label>
+    <label>商品介绍<textarea name="description" defaultValue={item.description} rows={2} maxLength={500} /></label>
+    <label>价格（元）<input name="price" type="number" min="0.01" max="1000000" step="0.01" defaultValue={item.priceCents / 100} required /></label>
+    <label>可售库存<input name="stock" type="number" min="0" max="100000" step="1" defaultValue={item.stock} required /></label>
+    <label>图片链接<input name="imageUrl" type="url" defaultValue={item.imageUrl} placeholder="https://" /></label>
+    <label className="store-checkbox"><input name="active" type="checkbox" defaultChecked={item.active} /> 在售</label>
+    <div className="store-actions"><button className="primary" type="submit" disabled={busy}>保存商品</button>
+      <button className="quiet-button" type="button" disabled={busy} onClick={close}>取消编辑</button></div>
+  </form>;
+}
+
+export function Admin({ request, onUpdate, logout }) {
+  const [tab, setTab] = useState('products');
+  const [products, setProducts] = useState([]);
+  const [orders, setOrders] = useState([]);
+  const [editing, setEditing] = useState(null);
+  const [shipping, setShipping] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function load() {
+    setError('');
+    try {
+      const [stock, sales] = await Promise.all([request('/admin/products'), request('/admin/orders')]);
+      setProducts(stock.items);
+      setOrders(sales.orders);
+      setEditing(null);
+    } catch (failure) { setError(failure.message); }
+  }
+  useEffect(() => { void load(); }, []);
+
+  async function save(fields, isNew) {
+    setError('');
+    setBusy(true);
+    try {
+      const { product } = await request('/admin/products' + (isNew ? '' : '/' + fields.sku), fields, isNew ? 'POST' : 'PUT');
+      setProducts(old => [...old.filter(item => item.sku !== product.sku), product].sort((a, b) => a.sku.localeCompare(b.sku)));
+      setEditing(null);
+      void onUpdate();
+    } catch (failure) { setError(failure.message); }
+    finally { setBusy(false); }
+  }
+
+  async function dispatch(event, order) {
+    event.preventDefault();
+    const data = Object.fromEntries(new FormData(event.currentTarget));
+    setBusy(true);
+    setError('');
+    try {
+      const { order: updated } = await request('/admin/orders/' + order.orderNo + '/ship', data);
+      setOrders(old => old.map(item => item.id === updated.id ? updated : item));
+      setShipping(null);
+      void onUpdate();
+    } catch (failure) { setError(failure.message); }
+    finally { setBusy(false); }
+  }
+
+  return <section className="store-page">
+    <div className="store-toolbar admin-toolbar">
+      <button className={tab === 'products' ? 'primary' : 'quiet-button'} onClick={() => setTab('products')} type="button">商品与库存</button>
+      <button className={tab === 'orders' ? 'primary' : 'quiet-button'} onClick={() => setTab('orders')} type="button">订单履约</button>
+      <a className="quiet-button store-anchor" href="#extensions">扩展管理</a>
+      <button className="quiet-button" type="button" onClick={load}>刷新</button>
+      {logout && <button className="quiet-button" type="button" onClick={logout}>退出后台</button>}
+    </div>
+    <StoreError text={error} />
+    {tab === 'products' ? <>
+      {!editing && <button className="primary admin-create" type="button" onClick={() => setEditing(blank)}>新增商品</button>}
+      {editing && <ProductForm key={editing.sku || 'new'} item={editing} save={save} close={() => setEditing(null)} busy={busy} />}
+      <div className="store-stack">{products.map(item => <article className="store-card store-line" key={item.sku}>
+        <div><h3>{item.name}</h3><p>{item.sku} · {item.category} · {price(item.priceCents)} · 库存 {item.stock} · {item.active ? '在售' : '已下架'}</p></div>
+        <button className="quiet-button" type="button" disabled={busy} onClick={() => setEditing(item)}>编辑</button>
+      </article>)}</div>
+    </> : <div className="store-stack">
+      {!orders.length && <p className="store-empty">暂无已提交的订单。</p>}
+      {orders.map(order => <OrderCard order={order} key={order.id}>
+        {order.delivery && <p>{order.delivery.name} · {order.delivery.phone} · {order.delivery.address}</p>}
+        {order.status === 'paid' && (shipping === order.id
+          ? <form className="ship-form" onSubmit={event => dispatch(event, order)}>
+            <input name="carrier" aria-label="承运商" placeholder="承运商" required maxLength={100} />
+            <input name="number" aria-label="运单号" placeholder="运单号" required maxLength={100} />
+            <button className="primary" type="submit" disabled={busy}>确认发货</button>
+          </form>
+          : <button className="primary" type="button" onClick={() => setShipping(order.id)}>录入发货</button>)}
+      </OrderCard>)}
+    </div>}
+  </section>;
+}
