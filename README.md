@@ -1,6 +1,46 @@
 # DSH 订单对话脚手架
 
-一个可复用的前后端分离示例。通过中文对话查看商品目录、生成订单草稿、查询已确认订单。项目使用 React + Vite、Express、SQLite，以及官方 DeepSeek Harness（DSH）TypeScript SDK。
+一个前后端分离的 AI 订单助手。用户可以用中文查看商品目录、生成订单草稿，并查询已确认的订单。项目展示如何用 DeepSeek Harness（DSH）把模型、业务工具和可安装的扩展接到同一个对话流程。
+
+## 技术栈
+
+| 层 | 技术 | 职责 |
+| --- | --- | --- |
+| 前端 | JavaScript / JSX、React、Vite | 对话、订单草稿确认、商品面板和扩展管理 |
+| 后端 | **JavaScript（ES Modules）、Node.js 24、Express、Zod** | 接收请求、校验输入、处理订单并加载扩展配置 |
+| AI 编排 | 官方 DeepSeek Harness TypeScript SDK、Cordis | 启动 DSH 运行时，连接模型并调度工具 |
+| 数据存储 | SQLite（Node.js 内置的 `node:sqlite`） | 保存订单、金额快照及 MCP、Skill 的配置和启用状态 |
+
+## 项目架构
+
+```mermaid
+flowchart LR
+    Web["React 对话与扩展管理"] -->|"发送消息、确认草稿、管理扩展"| Backend["Node.js / Express"]
+    Backend -->|"TypeScript SDK · stdio"| Harness["DSH sdk-minimal"]
+    Harness <-->|"模型请求与工具调用"| Model["DeepSeek 模型"]
+    Harness -->|"调用内置工具"| Orders["订单业务模块"]
+    Harness -->|"调用 MCP 工具、加载 Skill"| Extensions["MCP 服务和 Skill"]
+    Backend -->|"确认订单"| Orders
+    Backend -->|"读写扩展配置"| DB[("SQLite")]
+    Orders -->|"读写订单"| DB
+    DB -->|"提供已启用的 Skill"| Harness
+```
+
+### 对话编排
+
+浏览器在本地保存当前对话，并随每条新消息发送最近十条历史。Express 校验输入和读取已启用的扩展配置。DSH 模式下，后端通过 SDK 为每轮启动一个 `sdk-minimal` 进程，等待该轮结束后关闭进程。DSH 负责调用模型、执行模型选中的工具，并将工具结果交回模型生成回复。
+
+项目通过 Cordis 配置挂载内置订单工具和已启用的扩展。订单助手可调用 `list_products` 查看商品与价格，调用 `create_order_draft` 生成草稿，以及通过 `get_order` 或 `list_orders` 查询已确认订单。默认的 Shell、文件和目录操作工具在这个配置中处于停用状态。
+
+### 订单与数据
+
+订单先进入草稿状态。业务模块按目录校验 SKU 和数量，将每项金额按人民币分计算并写入 SQLite。用户在页面点击 **确认下单** 后，Express 将草稿标记为已确认。重复确认会返回同一笔订单，查询只返回已确认的订单。记录保留商品和金额快照，后续调整商品目录时仍可查询下单时的数据。
+
+订单和扩展配置保存在 `backend/data/orders.sqlite`，DSH 会话日志保存在 `backend/data/dsh/`。浏览器对话、本地业务数据与 DSH 运行记录各自有独立的存储位置。启用 DSH 模式后，DSH 会将对话上下文发送至配置的模型服务。
+
+### 扩展设计
+
+扩展管理界面负责安装、启停和卸载。扩展默认停用，启用后从下一轮 DSH 对话生效。MCP 提供模型可执行的工具，每项工具使用服务标识作为命名空间。Skill 提供可以按需加载的 Markdown 指令，适合约定业务步骤和回复格式。两类扩展共用同一套配置存储，订单确认仍由后端业务模块处理。
 
 ## 快速开始
 
@@ -12,7 +52,7 @@ npm ci
 npm run dev
 ```
 
-打开 [http://127.0.0.1:5173](http://127.0.0.1:5173)。后端默认监听 `127.0.0.1:3030`，前端开发服务器代理 `/api`。首次启动会自动建表。
+打开 [http://127.0.0.1:5173](http://127.0.0.1:5173)。后端默认监听 `127.0.0.1:3030`，前端开发服务器代理后端请求。首次启动会自动建表。
 
 如果端口已被占用或被 Windows 保留，可在 `.env` 设置 `WEB_PORT=3175` 后重启，使用新端口访问页面。
 
@@ -47,7 +87,7 @@ DSH_MODEL=deepseek-flash
 
 ## 扩展管理
 
-启动项目后，从侧栏进入 **扩展管理**，也可以直接打开 [http://127.0.0.1:5173/#extensions](http://127.0.0.1:5173/#extensions)。扩展安装后默认停用。启用、停用或卸载会应用到下一轮 DSH 对话。配置保存在 SQLite，重启后仍可使用。
+启动项目后，从侧栏进入 **扩展管理**，也可以直接打开 [http://127.0.0.1:5173/#extensions](http://127.0.0.1:5173/#extensions)。
 
 ### 安装 MCP
 
@@ -82,62 +122,18 @@ DSH 会让模型发现并按需加载可自动调用的 Skill。也可在对话�
 
 演示模式支持安装、管理和测试 MCP 连接。让助手调用扩展时，在 `.env` 配置 API Key 并启用 DSH 模式。[DSH MCP 客户端](https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/mcp/mcp-client) · [DSH Skill 工具](https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/skill/tool-skill)
 
-## 编排与订单状态
-
-```mermaid
-flowchart LR
-    UI["React 对话界面"] -->|"发送消息"| API["Express API"]
-    API -->|"TypeScript SDK · stdio"| DSH["DSH sdk-minimal"]
-    DSH <-->|"Messages API"| Model["DeepSeek 模型"]
-    DSH -->|"选择并执行"| Tool["订单工具插件"]
-    Tool --> DB[("SQLite")]
-    UI -->|"确认下单"| API
-    API -->|"确认草稿"| DB
-```
-
-DSH 负责每轮的模型调用以及后续工具调用。应用通过 Cordis 补丁挂载订单插件，并关闭 SDK profile 默认的 Shell、文件及目录操作工具：
-
-| 工具 | 用途 |
-| --- | --- |
-| `list_products` | 获取 SKU、商品名称和价格 |
-| `create_order_draft` | 按 SKU 和数量生成草稿，金额由后端目录计算 |
-| `get_order` | 按订单号查询已确认订单 |
-| `list_orders` | 获取最近五笔已确认订单 |
-
-草稿确认通过单独的 HTTP 请求提交。重复确认同一草稿会返回同一笔订单。目录价格以人民币分存储，确认后的订单保留商品和金额快照。
-
-浏览器保存当前对话，发送时附带最近十条消息作为上下文。SQLite 订单库位于 `backend/data/orders.sqlite`，DSH 工作目录及会话日志位于 `backend/data/dsh/`。项目已忽略这些运行数据和 `.env`。配置真实模式后，对话内容会由 DSH 发送至配置的模型服务。
-
-## HTTP 接口
-
-| 方法和路径 | 用途 |
-| --- | --- |
-| `GET /api/health` | 查看当前模式和模型 |
-| `GET /api/catalog` | 查询商品目录 |
-| `POST /api/chat` | 传入 `{ "message": "帮我下单 2 个无线鼠标" }`，可选 `history`，返回 `reply`、`draft` 和配置相关的 `warnings` |
-| `POST /api/drafts/:id/confirm` | 传入 JSON 空对象 `{}`，确认草稿并返回 `order` |
-| `GET /api/orders` | 查询最近十笔已确认订单 |
-| `GET /api/orders/:orderNo` | 按订单号获取详情 |
-| `GET /api/extensions` | 列出扩展及其启用状态 |
-| `POST /api/extensions` | 安装扩展。MCP 传入 `{ kind, name, config }`，Skill 传入 `{ kind, markdown }` |
-| `PATCH /api/extensions/:kind/:name` | 用 `{ "enabled": true }` 启用或停用扩展 |
-| `DELETE /api/extensions/:kind/:name` | 卸载扩展 |
-| `POST /api/extensions/mcp/:name/test` | 传入 `{}`，测试连接并返回工具列表 |
-
-`history` 的每一项为 `{ "role": "user", "content": "查看商品目录" }` 或对应的 `assistant` 消息。`draft` 没有值时返回 `null`。前端以草稿卡片上的确认按钮提交订单。
-
-## 开发与构建
+## 代码结构与验证
 
 | 路径 | 用途 |
 | --- | --- |
-| `frontend/src/` | 对话页面、草稿卡片、商品和订单面板 |
-| `backend/src/app.js` | HTTP 路由与环境配置 |
+| `frontend/src/` | 对话页面、订单草稿和扩展管理 |
+| `backend/src/app.js` | Express 请求处理与环境配置 |
 | `backend/src/orders.js` | 商品目录、金额校验和订单存储 |
 | `backend/src/dsh.js` | SDK 进程生命周期和对话调用 |
 | `backend/src/order-tools.js` | DSH 插件及工具定义 |
 | `backend/src/order-tools.patch.yml` | DSH profile 覆盖及订单助手提示词 |
 | `backend/src/extensions.js` | MCP 和 Skill 的配置校验与持久化 |
-| `backend/src/extension-routes.js` | 扩展管理与 MCP 连接测试 |
+| `backend/src/mcp.js`、`backend/src/installed-skills.js` | MCP 连接配置与测试、已启用 Skill 的注册 |
 | `backend/src/demo.js` | 无密钥演示 |
 
 ```bash
@@ -147,19 +143,6 @@ npm run build     # 生成 frontend/dist
 npm start         # 本机预览构建后的前端和 API
 ```
 
-复用项目时，在 `orders.js` 替换目录和订单存储，在 `order-tools.js` 注册业务工具，再更新提示词和 HTTP 路由。默认服务面向本地单用户开发。部署给多用户时，应在 API 层加入认证和用户级订单隔离。
-
-## 发布为 GitHub 模板
-
-在 GitHub 创建空仓库后，从项目根目录执行（将 `YOUR_USER` 替换为你的 GitHub 用户名）：
-
-```bash
-git add .
-git commit -m "Initial commit"
-git remote add origin https://github.com/YOUR_USER/dsh-order-chat.git
-git push -u origin main
-```
-
-在 GitHub 的仓库设置中勾选 **Template repository** 后，其他用户可通过 **Use this template** 复制脚手架。仓库已配置 GitHub Actions，在推送和拉取请求中运行测试和前端构建。
+复用项目时，可以在 `orders.js` 替换商品目录与订单存储，在 `order-tools.js` 注册业务工具，再按业务调整提示词。默认服务面向本地单用户开发。
 
 本项目使用 [MIT License](LICENSE)。
