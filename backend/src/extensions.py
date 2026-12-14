@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 import yaml
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints, TypeAdapter, ValidationError
 
-from .database import connect
+from .database import connect, utc_now
 from .errors import ApiError
 
 NAME_PATTERN = r"^[a-z0-9][a-z0-9_-]{0,31}$"
@@ -101,13 +101,13 @@ def parse_installation(data: object) -> tuple[str, str, dict]:
 
 def _entry(row: sqlite3.Row) -> dict:
     return {
-        "kind": row["kind"], "name": row["name"], "enabled": bool(row["enabled"]),
+        "kind": row["kind"], "name": row["name"], "enabled": bool(row["enabled"]), "audience": row["audience"],
         "config": json.loads(row["config"]),
     }
 
 
 def summary(extension: dict) -> dict:
-    fields = {key: extension[key] for key in ("kind", "name", "enabled")}
+    fields = {key: extension[key] for key in ("kind", "name", "enabled", "audience")}
     config = extension["config"]
     if extension["kind"] == "skill":
         return {**fields, "description": config["description"], "invocation": config["invocation"]}
@@ -130,6 +130,14 @@ class Extensions:
         with connect(self.filename) as db:
             return [_entry(row) for row in db.execute(query + " ORDER BY kind, name")]
 
+    def available(self, user):
+        audience = {"all"}
+        if user:
+            audience.add("member")
+            if user["role"] != "customer":
+                audience.add("staff")
+        return [entry for entry in self.list(enabled_only=True) if entry["audience"] in audience]
+
     def get(self, kind: str, name: str) -> dict:
         with connect(self.filename) as db:
             row = db.execute("SELECT * FROM extensions WHERE kind = ? AND name = ?", (kind, name)).fetchone()
@@ -150,17 +158,35 @@ class Extensions:
                 raise ApiError("此扩展标识已存在。", 409)
             return _entry(row)
 
-    def set_enabled(self, kind: str, name: str, enabled: bool) -> dict:
+    def set_enabled(self, kind: str, name: str, enabled: bool, audience=None) -> dict:
         with connect(self.filename) as db:
             row = db.execute(
-                "UPDATE extensions SET enabled = ? WHERE kind = ? AND name = ? RETURNING *",
-                (enabled, kind, name),
+                "UPDATE extensions SET enabled = ?, audience=coalesce(?,audience) WHERE kind = ? AND name = ? RETURNING *",
+                (enabled, audience, kind, name),
             ).fetchone()
             if row is None:
                 raise ApiError("扩展不存在。", 404)
             return _entry(row)
 
+    def history(self):
+        with connect(self.filename) as db:
+            return [dict(row) for row in db.execute("SELECT id,kind,name,created FROM releases ORDER BY id DESC LIMIT 50")]
+
+    def restore(self, version):
+        with connect(self.filename) as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM releases WHERE id=?", (version,)).fetchone()
+            if not row:
+                raise ApiError("找不到扩展版本。", 404)
+            db.execute("""INSERT INTO releases(kind,name,config,created)
+                SELECT kind,name,config,? FROM extensions WHERE kind=? AND name=?""", (utc_now(), row["kind"], row["name"]))
+            db.execute("""INSERT INTO extensions(kind,name,config,audience) VALUES(?,?,?,'staff')
+                ON CONFLICT(kind,name) DO UPDATE SET config=excluded.config, enabled=0""",
+                       (row["kind"], row["name"], row["config"]))
+
     def remove(self, kind: str, name: str) -> None:
         with connect(self.filename) as db:
+            db.execute("INSERT INTO releases(kind,name,config,created) SELECT kind,name,config,? FROM extensions WHERE kind=? AND name=?",
+                       (utc_now(), kind, name))
             if db.execute("DELETE FROM extensions WHERE kind = ? AND name = ?", (kind, name)).rowcount == 0:
                 raise ApiError("扩展不存在。", 404)

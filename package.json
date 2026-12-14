@@ -9,7 +9,7 @@
     "dev": "concurrently -k -n API,WEB \"python -m backend --reload\" \"npm run dev -w frontend\"",
     "build": "npm run build -w frontend",
     "start": "concurrently -k -n API,WEB \"python -m backend\" \"npm run preview -w frontend\"",
-    "test": "python -m unittest backend.test.test_app backend.test.test_after_sales -v",
+    "test": "python -m unittest backend.test.test_app backend.test.test_after_sales backend.test.test_upgrade -v",
     "test:dsh": "python -m unittest backend.test.test_dsh -v"
   },
   "devDependencies": { "concurrently": "^9.2.1" }

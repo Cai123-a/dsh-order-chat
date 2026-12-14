@@ -7,8 +7,10 @@ from uuid import uuid4
 
 from pydantic import BaseModel, Field, StringConstraints, TypeAdapter, ValidationError
 
-from .after_sales import latest_case
+from .after_sales import latest_case, remaining
 from .database import change_stock, connect, utc_now
+from .ontology.model import check_action
+from .migrations import deadline, event, expire
 from .errors import ApiError
 
 
@@ -26,25 +28,33 @@ OrderItems = Annotated[list[OrderItem], Field(min_length=1, max_length=MAX_ORDER
 ITEMS_ADAPTER = TypeAdapter(OrderItems)
 STAGES = {
     "pending_payment": "待付款", "paid": "待发货", "shipped": "待收货",
-    "completed": "已完成", "cancelled": "已取消", "refunded": "已退款", "confirmed": "旧版订单",
+    "completed": "已完成", "cancelled": "已取消", "refunding": "退款处理中", "refunded": "已退款", "confirmed": "旧版订单",
 }
 
 
 def _order(row: sqlite3.Row | None, db: sqlite3.Connection | None = None) -> dict | None:
     if row is None:
         return None
+    status = row["stage"] or ("confirmed" if row["confirmed_at"] else "draft")
+    if db and status == "refunded" and db.execute(
+        "SELECT 1 FROM refund_jobs WHERE order_no=? AND state<>'succeeded'", (row["order_no"],)
+    ).fetchone():
+        status = "refunding"
     return {
         "id": row["id"],
         "orderNo": row["order_no"],
         "items": json.loads(row["items"]),
         "totalCents": row["total_cents"],
-        "status": row["stage"] or ("confirmed" if row["confirmed_at"] else "draft"),
+        "status": status,
+        "expiresAt": row["expires"] if row["stage"] == "pending_payment" else None,
+        "events": [dict(r) for r in db.execute("SELECT event,created FROM events WHERE order_no=? ORDER BY id", (row["order_no"],))] if db else [],
         "createdAt": row["created_at"],
         "confirmedAt": row["confirmed_at"],
         "shippingCents": row["shipping_cents"],
         "discountCents": row["discount_cents"],
         "delivery": json.loads(row["delivery"]) if row["delivery"] else None,
         "tracking": json.loads(row["tracking"]) if row["tracking"] else None,
+        "remaining": remaining(db, row) if db and row["stage"] in {"shipped", "completed"} else {},
         "afterSale": latest_case(db, row["id"]) if db is not None else None,
     }
 
@@ -54,7 +64,7 @@ def public_order(order: dict | None) -> dict | None:
         return None
     public = {key: value for key, value in order.items() if key not in {"delivery", "afterSale"}}
     case = order.get("afterSale")
-    public["afterSale"] = {key: case[key] for key in ("kind", "state", "refundCents")} if case else None
+    public["afterSale"] = {key: case[key] for key in ("kind", "state", "refundCents", "channel")} if case else None
     return public
 
 
@@ -77,18 +87,25 @@ def _lines(db: sqlite3.Connection, items: list) -> list[dict]:
         if product["stock"] < quantity:
             raise OrderError(f"{product['name']}库存不足，剩余 {product['stock']} 件。")
         price = product["price_cents"]
-        lines.append({"sku": sku, "name": product["name"], "quantity": quantity,
+        lines.append({"sku": sku, "name": " ".join(filter(None, (product["name"], product["variant"]))), "quantity": quantity,
                       "priceCents": price, "subtotalCents": price * quantity})
     return lines
 
 
-def quote(lines: list[dict], coupon: str) -> dict:
+def quote(lines: list[dict], coupon: str, db=None) -> dict:
     subtotal = sum(line["subtotalCents"] for line in lines)
-    if coupon and (coupon != "WELCOME10" or subtotal < 10000):
-        raise ApiError("优惠码 WELCOME10 适用于商品金额满 ¥100 的订单。")
     shipping = 1000 if 0 < subtotal < 29900 else 0
-    discount = 1000 if coupon else 0
-    key = sha256(json.dumps([lines, coupon], sort_keys=True).encode()).hexdigest()
+    discount = 0
+    if coupon == "WELCOME10" and subtotal >= 10000:
+        discount = 1000
+    elif coupon:
+        rule = db.execute("""SELECT * FROM coupons WHERE code=? AND minimum<=? AND ends>?
+            AND quota>(SELECT count(*) FROM orders WHERE coupon=? AND stage<>'cancelled')""",
+                          (coupon, subtotal, utc_now(), coupon)).fetchone()
+        if not rule:
+            raise ApiError("优惠码无效、已用完或未达到使用门槛。")
+        discount = rule["discount"]
+    key = sha256(json.dumps([lines, coupon, discount, shipping], sort_keys=True).encode()).hexdigest()
     return {"items": lines, "subtotalCents": subtotal, "shippingCents": shipping,
             "discountCents": discount, "totalCents": subtotal + shipping - discount, "version": key}
 
@@ -115,14 +132,14 @@ class Orders:
     def draft(self, draft_id: str) -> dict | None:
         with connect(self.filename) as db:
             return _order(db.execute(
-                "SELECT * FROM orders WHERE id = ? AND confirmed_at IS NULL AND (customer_id IS ? OR customer_id IS NULL)",
+                "SELECT * FROM orders WHERE id = ? AND confirmed_at IS NULL AND customer_id IS ?",
                 (draft_id, self.customer_id),
             ).fetchone())
 
     def preview(self, coupon: str = "", draft_id: str | None = None) -> dict:
         with connect(self.filename) as db:
             items = self._checkout_items(db, draft_id)
-            return quote(_lines(db, items) if items else [], coupon)
+            return quote(_lines(db, items) if items else [], coupon, db)
 
     def _checkout_items(self, db: sqlite3.Connection, draft_id: str | None) -> list:
         if draft_id is None:
@@ -130,7 +147,7 @@ class Orders:
                 "SELECT sku, quantity FROM cart_items WHERE customer_id=? ORDER BY sku", (self.customer_id,),
             )]
         existing = db.execute(
-            "SELECT * FROM orders WHERE id=? AND (customer_id IS ? OR customer_id IS NULL)", (draft_id, self.customer_id),
+            "SELECT * FROM orders WHERE id=? AND customer_id IS ?", (draft_id, self.customer_id),
         ).fetchone()
         if existing is None or existing["confirmed_at"]:
             raise ApiError("订单草稿不存在或已提交。", 404)
@@ -149,7 +166,7 @@ class Orders:
             items = self._checkout_items(db, draft_id)
             if not items:
                 raise ApiError("购物车为空。", 409)
-            result = quote(_lines(db, items), coupon)
+            result = quote(_lines(db, items), coupon, db)
             if result["version"] != expected:
                 raise ApiError("商品价格或数量有变化，请核对最新结算金额。", 409)
             now = utc_now()
@@ -176,32 +193,53 @@ class Orders:
                     (*values, identifier, number, now),
                 ).fetchone()
                 db.execute("DELETE FROM cart_items WHERE customer_id=?", (self.customer_id,))
-            return _order(row)
+            row = db.execute("UPDATE orders SET expires=?,coupon=? WHERE id=? RETURNING *",
+                             (deadline(), coupon, identifier)).fetchone()
+            event(db, number, "pending_payment")
+            return _order(row, db)
 
     def get(self, order_no: str) -> dict | None:
         with connect(self.filename) as db:
             return _order(db.execute(
                 """SELECT * FROM orders WHERE order_no = ? AND confirmed_at IS NOT NULL
-                AND (customer_id IS ? OR customer_id IS NULL)""",
+                AND (customer_id IS ? OR (customer_id IS NULL AND stage IS NULL AND delivery IS NULL))""",
                 (order_no.strip().upper(), self.customer_id),
             ).fetchone(), db)
 
-    def recent(self, limit: int = 50, *, admin: bool = False) -> list[dict]:
+    def recent(self, limit: int = 50, *, admin: bool = False, search="", stage="", offset=0) -> list[dict]:
         with connect(self.filename) as db:
             sql = "SELECT * FROM orders WHERE confirmed_at IS NOT NULL"
-            args = (limit,) if admin else (self.customer_id, limit)
+            args = []
             if not admin:
                 sql += " AND customer_id IS ?"
-            rows = db.execute(sql + " ORDER BY confirmed_at DESC, rowid DESC LIMIT ?", args)
+                args.append(self.customer_id)
+            if search:
+                sql += " AND instr(order_no,?)>0"
+                args.append(search.upper())
+            if stage == "confirmed":
+                sql += " AND stage IS NULL"
+            elif stage in {"refunding", "refunded"}:
+                sql += " AND stage='refunded' AND "
+                if stage == "refunded":
+                    sql += "NOT "
+                sql += "EXISTS (SELECT 1 FROM refund_jobs WHERE order_no=orders.order_no AND state<>'succeeded')"
+            elif stage:
+                sql += " AND stage=?"
+                args.append(stage)
+            rows = db.execute(sql + " ORDER BY confirmed_at DESC, rowid DESC LIMIT ? OFFSET ?", (*args, limit, offset))
             return [_order(row, db) for row in rows]
 
-    def transition(self, order_no: str, action: str, tracking: dict | None = None) -> dict:
+    def transition(self, order_no: str, action: str, tracking: dict | None = None, *, version=None) -> dict:
+        if action == "pay":
+            expire(self.filename)
         previous, stage = {
             "pay": ("pending_payment", "paid"), "cancel": ("pending_payment", "cancelled"),
             "ship": ("paid", "shipped"), "receive": ("shipped", "completed"),
         }[action]
         with connect(self.filename) as db:
             db.execute("BEGIN IMMEDIATE")
+            if version is not None:
+                check_action(db, action, version)
             row = db.execute("SELECT * FROM orders WHERE order_no=? AND confirmed_at IS NOT NULL", (order_no,)).fetchone()
             if row is None or (action != "ship" and row["customer_id"] != self.customer_id):
                 raise ApiError("订单不存在。", 404)
@@ -213,6 +251,14 @@ class Orders:
                 "SELECT 1 FROM after_sales WHERE order_id=? AND kind='cancel_paid' AND state='pending'", (row["id"],),
             ).fetchone():
                 raise ApiError("该订单有待审核的取消申请，请先处理售后。", 409)
+            if action == "pay":
+                if db.execute("SELECT 1 FROM payments WHERE order_no=?", (order_no,)).fetchone():
+                    raise ApiError("请使用原测试渠道完成付款。", 409)
+                if row["expires"] and row["expires"] <= utc_now():
+                    raise ApiError("付款已超时。", 409)
+                db.execute("INSERT INTO ledger VALUES(?,?,?,?,?)",
+                           (row["id"], order_no, row["total_cents"], "demo", utc_now()))
+            event(db, order_no, stage)
             if action == "cancel":
                 for item in json.loads(row["items"]):
                     change_stock(db, item["sku"], item["quantity"], "cancel_unpaid", row["order_no"])

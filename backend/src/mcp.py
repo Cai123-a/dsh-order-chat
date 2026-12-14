@@ -17,6 +17,9 @@ ENV_REFERENCE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 def resolve_mcp(extension: dict, default_cwd: Path) -> dict:
     def replace(match: re.Match) -> str:
         name = match[1]
+        if name.upper() in {"STORE_POSTGRES_DSN", "STRIPE_TEST_KEY", "STRIPE_WEBHOOK_SECRET",
+                            "STORE_ADMIN_TOKEN", "DEEPSEEK_API_KEY", "ORDER_CHAT_PG"}:
+            raise ApiError("扩展须使用独立凭据。", 403)
         value = os.environ.get(name)
         if value is None:
             raise ApiError(f"缺少后端环境变量 {name}。", 422)

@@ -110,6 +110,7 @@ function InstallForm({ kind, install, close, busy }) {
 
 export function ExtensionCenter({ request, mode }) {
   const [kind, setKind] = useState('mcp');
+  const [versions, setVersions] = useState([]);
   const [entries, setEntries] = useState(null);
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState(null);
@@ -124,6 +125,7 @@ export function ExtensionCenter({ request, mode }) {
     try {
       const data = await request('/extensions');
       setEntries(data.extensions);
+      setVersions((await request('/extensions/history')).versions);
     } catch (failure) {
       setError(failure.message);
     }
@@ -135,6 +137,7 @@ export function ExtensionCenter({ request, mode }) {
     setError('');
     try {
       await operation();
+      await load();
     } catch (failure) {
       setError(failure.message);
     } finally {
@@ -174,6 +177,15 @@ export function ExtensionCenter({ request, mode }) {
         {error && <div className="notice" role="alert"><CircleAlert size={17} />
           <span>{error}</span>{entries === null && <button type="button" onClick={load}>重试</button>}
         </div>}
+        <details onToggle={e => { if (e.currentTarget.open) void load(); }}>
+          <summary>已卸载版本</summary>
+          {!versions.length && <p>暂无备份。</p>}
+          {versions.map(row => <p key={row.id}>{row.kind} · {row.name} · {new Date(row.created).toLocaleString('zh-CN')}
+            <button disabled={!!busy} className="quiet-button" onClick={() => {
+              if (confirm('将替换同名扩展并停用，确认恢复？')) void change('restore', () => request('/extensions/history/' + row.id, {}));
+            }}>恢复并停用</button>
+          </p>)}
+        </details>
         {adding && <InstallForm key={kind} kind={kind} install={install} close={() => setAdding(false)} busy={Boolean(busy)} />}
         <div className="extension-list">
           {entries === null && !error && <p className="muted">正在读取扩展…</p>}
@@ -194,8 +206,18 @@ export function ExtensionCenter({ request, mode }) {
                       setProbe(null);
                       setProbe({ name: entry.name, ...await request(path + '/test', {}) });
                     })}><FlaskConical size={15} /> {busy === 'test-' + entry.name ? '测试中…' : '测试连接'}</button>}
+                  <select value={entry.audience} aria-label={entry.name + ' 使用范围'} disabled={entry.enabled || Boolean(busy)}
+                    onChange={event => {
+                      const audience = event.target.value;
+                      void change('audience', () => request(path, {enabled:false, audience}, 'PATCH'));
+                    }}>
+                    <option value="all">含游客</option>
+                    <option value="member">仅登录用户</option>
+                    <option value="staff">仅员工</option>
+                  </select>
                   <button type="button" className="quiet-button" disabled={Boolean(busy)}
                     onClick={() => change('toggle-' + entry.name, async () => {
+                      if (!entry.enabled && !confirm('确认按当前使用范围发布 ' + entry.name + '？')) return;
                       const { extension } = await request(path, { enabled: !entry.enabled }, 'PATCH');
                       setEntries(old => old.map(item => item.kind === extension.kind && item.name === extension.name ? extension : item));
                     })}>{entry.enabled ? '停用' : '启用'}</button>

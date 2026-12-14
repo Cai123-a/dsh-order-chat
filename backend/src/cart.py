@@ -33,7 +33,7 @@ class Cart:
             if quantity == 0:
                 db.execute("DELETE FROM cart_items WHERE customer_id=? AND sku=?", (customer, sku))
             else:
-                if not existing and db.execute("SELECT COUNT(*) FROM cart_items WHERE customer_id=?", (customer,)).fetchone()[0] >= MAX_ORDER_LINES:
+                if not existing and db.execute("SELECT COUNT(*) AS n FROM cart_items WHERE customer_id=?", (customer,)).fetchone()["n"] >= MAX_ORDER_LINES:
                     raise ApiError(f"购物车最多可容纳 {MAX_ORDER_LINES} 种商品。", 409)
                 item = db.execute("SELECT stock, active FROM products WHERE sku=?", (sku,)).fetchone()
                 if not item or not item["active"]:

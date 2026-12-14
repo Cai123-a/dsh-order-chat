@@ -3,6 +3,7 @@ from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from .postgres import Postgres, StoreConnection, open_store
 
 SEED_PRODUCTS = (
     ("KB-01", "机械键盘", "键盘与鼠标", "紧凑布局，适合日常办公和桌面搭配。", 29900, 36),
@@ -14,6 +15,10 @@ SEED_PRODUCTS = (
 
 @contextmanager
 def connect(filename: Path) -> Iterator[sqlite3.Connection]:
+    if isinstance(filename, Postgres):
+        with open_store(filename) as connection:
+            yield StoreConnection(connection)
+        return
     with closing(sqlite3.connect(filename, timeout=5)) as db, db:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys = ON")
@@ -42,7 +47,7 @@ def change_stock(db: sqlite3.Connection, sku: str, delta: int, reason: str, orde
     record_stock(db, sku, delta, row["stock"], reason, order_no, case_id)
 
 
-def initialize(filename: Path) -> None:
+def initialize(filename: Path | Postgres, *, seed=True) -> None:
     filename.parent.mkdir(parents=True, exist_ok=True)
     with connect(filename) as db:
         db.executescript(
@@ -103,7 +108,11 @@ def initialize(filename: Path) -> None:
             """
         )
         db.execute("BEGIN IMMEDIATE")
-        columns = {row["name"] for row in db.execute("PRAGMA table_info(orders)")}
+        query = "PRAGMA table_info(orders)"
+        if isinstance(db, StoreConnection):
+            query = """SELECT column_name AS name FROM information_schema.columns
+                       WHERE table_schema=current_schema() AND table_name='orders'"""
+        columns = {row["name"] for row in db.execute(query)}
         new_columns = {
             "customer_id": "TEXT", "stage": "TEXT", "checkout_key": "TEXT",
             "delivery": "TEXT", "shipping_cents": "INTEGER NOT NULL DEFAULT 0",
@@ -114,12 +123,16 @@ def initialize(filename: Path) -> None:
                 db.execute(f"ALTER TABLE orders ADD COLUMN {name} {definition}")
         db.execute("CREATE UNIQUE INDEX IF NOT EXISTS checkout_keys ON orders(customer_id, checkout_key)")
         db.execute("CREATE INDEX IF NOT EXISTS orders_customer ON orders(customer_id, confirmed_at)")
+        from .migrations import migrate
+        migrate(db)
         opening = db.execute(
             """SELECT sku, stock FROM products
             WHERE stock > 0 AND NOT EXISTS (SELECT 1 FROM stock_movements WHERE stock_movements.sku=products.sku)"""
         ).fetchall()
         for row in opening:
             record_stock(db, row["sku"], row["stock"], row["stock"], "opening_balance")
+        if not seed:
+            return
         for item in SEED_PRODUCTS:
             row = db.execute(
                 """INSERT INTO products(sku, name, category, description, price_cents, stock)

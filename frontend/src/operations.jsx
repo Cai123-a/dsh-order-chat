@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { afterSaleKinds, afterSaleNames, price, StoreError } from './storefront.jsx';
 
 const movementNames = {
-  initial: '初始入库', opening_balance: '升级期初库存', adjustment: '后台调整', checkout: '下单扣减',
+  expired: '超时释放', initial: '初始入库', opening_balance: '升级期初库存', adjustment: '后台调整', checkout: '下单扣减',
   cancel_unpaid: '未付款取消', cancel_paid: '付款后取消', return_received: '退货验收入库',
 };
 
@@ -65,6 +65,7 @@ export function InventoryLog({ request, products, revision }) {
 
 export function AfterSalesAdmin({ request, revision, onUpdate }) {
   const [state, setState] = useState('');
+  const [page, setPage] = useState(1);
   const [cases, setCases] = useState([]);
   const [editing, setEditing] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -74,17 +75,21 @@ export function AfterSalesAdmin({ request, revision, onUpdate }) {
     let active = true;
     setError('');
     setCases([]);
-    request('/admin/after-sales?state=' + state).then(data => { if (active) setCases(data.cases); })
+    request('/admin/after-sales?state=' + state + '&page=' + page).then(data => { if (active) setCases(data.cases); })
       .catch(failure => { if (active) setError(failure.message); });
     return () => { active = false; };
-  }, [request, state, revision]);
+  }, [request, state, revision, page]);
 
   async function review(event, entry) {
     event.preventDefault();
     const fields = Object.fromEntries(new FormData(event.currentTarget));
     const action = editing.action;
     const data = { note: fields.note, returnAddress: fields.returnAddress };
-    if (action === 'receive') data.restock = fields.restock === 'yes';
+    if (action === 'receive') {
+      data.restock = fields.restock === 'yes';
+      if (entry.lines.length) data.accepted = Object.fromEntries(entry.lines.map(line =>
+        [line.sku, Number(fields['accepted-' + line.sku])]));
+    }
     setBusy(true);
     setError('');
     try {
@@ -99,7 +104,10 @@ export function AfterSalesAdmin({ request, revision, onUpdate }) {
 
   return <>
     <div className="store-toolbar"><h2>售后审核</h2>
-      <select aria-label="售后状态" value={state} disabled={busy} onChange={event => { setState(event.target.value); setEditing(null); }}>
+      <button className="quiet-button" disabled={page === 1} onClick={() => setPage(page - 1)}>上一页</button>
+      第 {page} 页
+      <button className="quiet-button" disabled={cases.length < 100} onClick={() => setPage(page + 1)}>下一页</button>
+      <select aria-label="售后状态" value={state} disabled={busy} onChange={event => { setPage(1); setState(event.target.value); setEditing(null); }}>
         <option value="">全部状态</option>
         {Object.entries(afterSaleNames).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
       </select>
@@ -112,21 +120,25 @@ export function AfterSalesAdmin({ request, revision, onUpdate }) {
         <header><div><h3>{entry.orderNo}</h3><small>售后单 {entry.id}</small></div>
           <span className="order-state">{afterSaleNames[entry.state]}</span></header>
         <p><strong>{afterSaleKinds[entry.kind]}</strong> · {entry.reason}</p>
+        {entry.lines.map(line => <p key={line.sku}>{line.sku} × {line.quantity} · 商品分摊金额 {price(line.amount)}{line.accepted != null && ' · 可售入库 ' + line.accepted + ' 件'}</p>)}
         {entry.note && <p>处理说明：{entry.note}</p>}
         {entry.returnAddress && <p>退货收件信息：{entry.returnAddress}</p>}
         {entry.tracking && <p>退货物流：{entry.tracking.carrier} · {entry.tracking.number}</p>}
-        {entry.state === 'refunded' && <p>模拟退款 {price(entry.refundCents)} · {entry.restocked ? '已恢复库存' : '未恢复库存'}</p>}
+        {entry.state === 'refunded' && <p>退款渠道 {entry.channel || '本地模拟'} · {price(entry.refundCents)} · {entry.restocked ? '已恢复库存' : '未恢复库存'}</p>}
         {action ? <form className="after-sale-form" onSubmit={event => review(event, entry)} key={action}>
           {action === 'approve' && entry.kind === 'return' && <label>退货收件信息<textarea name="returnAddress"
             placeholder="收件人、电话和地址" rows={2} minLength={5} maxLength={300} required /></label>}
           <label>{action === 'reject' ? '驳回原因' : '处理说明'}<textarea name="note" rows={2} maxLength={300} required={action === 'reject'} /></label>
-          {action === 'receive' && <fieldset><legend>退回商品是否恢复库存</legend>
+          {action === 'receive' && entry.lines.map(line => <label key={line.sku}>{line.sku} · 可售入库数量
+            <input name={'accepted-' + line.sku} type="number" min="0" max={line.quantity} required />
+          </label>)}
+          {action === 'receive' && !entry.lines.length && <fieldset><legend>退回商品是否恢复库存</legend>
             <label><input type="radio" name="restock" value="yes" required /> 全部可售，恢复库存</label>
             <label><input type="radio" name="restock" value="no" required /> 不可售，保留原库存</label>
           </fieldset>}
           <div className="store-actions">
-            <button className="primary" type="submit" disabled={busy}>{action === 'receive' ? '确认收货并模拟退款'
-              : action === 'reject' ? '确认驳回' : entry.kind === 'cancel_paid' ? '确认取消并模拟退款' : '确认批准退货'}</button>
+            <button className="primary" type="submit" disabled={busy}>{action === 'receive' ? '确认收货并退款'
+              : action === 'reject' ? '确认驳回' : entry.kind === 'cancel_paid' ? '确认取消并退款' : '确认批准退货'}</button>
             <button className="quiet-button" type="button" onClick={() => setEditing(null)} disabled={busy}>返回</button>
           </div>
         </form> : <div className="store-actions">

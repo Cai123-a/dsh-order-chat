@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { OrderCard, StoreError, price } from './storefront.jsx';
+import { Ontology } from './ontology.jsx';
+import { Management, Tickets } from './management.jsx';
+import { statusNames, OrderCard, StoreError, price } from './storefront.jsx';
 import { AfterSalesAdmin, InventoryLog } from './operations.jsx';
 
 const blank = { sku: '', name: '', category: '', description: '', priceCents: 100, stock: 0, active: true, imageUrl: '' };
@@ -32,6 +34,7 @@ function ProductForm({ item, save, close, busy }) {
     const fields = new FormData(event.currentTarget);
     void save({
       sku: isNew ? fields.get('sku') : item.sku,
+      family: fields.get('family'), variant: fields.get('variant'),
       name: fields.get('name'), category: fields.get('category'), description: fields.get('description'),
       priceCents: Math.round(Number(fields.get('price')) * 100), stock: Number(fields.get('stock')),
       active: fields.has('active'), imageUrl: fields.get('imageUrl'),
@@ -42,6 +45,8 @@ function ProductForm({ item, save, close, busy }) {
     <h2>{isNew ? '新增商品' : '编辑 ' + item.name}</h2>
     {isNew && <label>商品编号<input name="sku" placeholder="例如 ACC-01" required maxLength={20} /></label>}
     <label>商品名称<input name="name" defaultValue={item.name} maxLength={100} required /></label>
+    <label>款式组<input name="family" defaultValue={item.family} maxLength={60} /></label>
+    <label>规格<input name="variant" defaultValue={item.variant} maxLength={60} placeholder="例如 黑色 · 87 键" /></label>
     <label>商品分类<input name="category" defaultValue={item.category} maxLength={100} required /></label>
     <label>商品介绍<textarea name="description" defaultValue={item.description} rows={2} maxLength={500} /></label>
     <label>价格（元）<input name="price" type="number" min="0.01" max="1000000" step="0.01" defaultValue={item.priceCents / 100} required /></label>
@@ -53,8 +58,22 @@ function ProductForm({ item, save, close, busy }) {
   </form>;
 }
 
-export function Admin({ request, onUpdate, logout }) {
-  const [tab, setTab] = useState('products');
+const tabs = {
+  report: '经营看板', ontology: '本体中心', products: '商品与库存', orders: '订单履约', movements: '库存流水',
+  'after-sales': '售后管理', tickets: '客服工单', coupons: '优惠券', team: '账号与审计',
+};
+const access = {
+  admin: Object.keys(tabs), operator: ['products', 'movements', 'coupons'],
+  warehouse: ['orders', 'movements'], service: ['after-sales', 'tickets', 'orders'], finance: ['report'],
+};
+
+export function Admin({ request, onUpdate, logout, role, initialTab }) {
+  const allowed = access[role];
+  const [tab, setTab] = useState(allowed.includes(initialTab) ? initialTab : allowed[0]);
+  const [page, setPage] = useState(1);
+  const [search, setSearch] = useState('');
+  const [stage, setStage] = useState('');
+  const sequence = useRef(0);
   const [products, setProducts] = useState([]);
   const [orders, setOrders] = useState([]);
   const [editing, setEditing] = useState(null);
@@ -64,15 +83,20 @@ export function Admin({ request, onUpdate, logout }) {
   const [revision, setRevision] = useState(0);
 
   async function load() {
+    const version = ++sequence.current;
     setError('');
     try {
-      const [stock, sales] = await Promise.all([request('/admin/products'), request('/admin/orders')]);
+      const [stock, sales] = await Promise.all([
+        allowed.includes('products') ? request('/admin/products') : request('/catalog'),
+        allowed.includes('orders') ? request('/admin/orders?' + new URLSearchParams({ page, search, stage })) : { orders: [] },
+      ]);
+      if (version !== sequence.current) return;
       setProducts(stock.items);
       setOrders(sales.orders);
       setEditing(null);
     } catch (failure) { setError(failure.message); }
   }
-  useEffect(() => { void load(); }, []);
+  useEffect(() => { void load(); }, [page, stage, search]);
 
   async function save(fields, isNew) {
     setError('');
@@ -102,15 +126,16 @@ export function Admin({ request, onUpdate, logout }) {
 
   return <section className="store-page">
     <div className="store-toolbar admin-toolbar">
-      <button className={tab === 'products' ? 'primary' : 'quiet-button'} onClick={() => setTab('products')} type="button">商品与库存</button>
-      <button className={tab === 'orders' ? 'primary' : 'quiet-button'} onClick={() => setTab('orders')} type="button">订单履约</button>
-      <button className={tab === 'movements' ? 'primary' : 'quiet-button'} onClick={() => setTab('movements')} type="button">库存流水</button>
-      <button className={tab === 'after-sales' ? 'primary' : 'quiet-button'} onClick={() => setTab('after-sales')} type="button">售后管理</button>
-      <a className="quiet-button store-anchor" href="#extensions">扩展管理</a>
+      {allowed.map(key => <button className={tab === key ? 'primary' : 'quiet-button'} key={key}
+        type="button" onClick={() => setTab(key)}>{tabs[key]}</button>)}
+      {role === 'admin' && <a className="quiet-button store-anchor" href="#extensions">扩展管理</a>}
       <button className="quiet-button" type="button" onClick={() => { setRevision(value => value + 1); void load(); }}>刷新</button>
       {logout && <button className="quiet-button" type="button" onClick={logout}>退出后台</button>}
     </div>
     <StoreError text={error} />
+    {tab === 'ontology' && <Ontology request={request} products={products} navigate={setTab} onUpdate={() => { void load(); void onUpdate(); }} />}
+    {['report', 'team', 'coupons'].includes(tab) && <Management key={tab + revision} request={request} tab={tab} />}
+    {tab === 'tickets' && <Tickets request={request} staff key={revision} />}
     {tab === 'movements' && <InventoryLog request={request} products={products} revision={revision} />}
     {tab === 'after-sales' && <AfterSalesAdmin request={request} revision={revision} onUpdate={() => {
       void load();
@@ -120,16 +145,26 @@ export function Admin({ request, onUpdate, logout }) {
       {!editing && <button className="primary admin-create" type="button" onClick={() => setEditing(blank)}>新增商品</button>}
       {editing && <ProductForm key={editing.sku || 'new'} item={editing} save={save} close={() => setEditing(null)} busy={busy} />}
       <div className="store-stack">{products.map(item => <article className="store-card store-line" key={item.sku}>
-        <div><h3>{item.name}</h3><p>{item.sku} · {item.category} · {price(item.priceCents)} · 库存 {item.stock} · {item.active ? '在售' : '已下架'}</p></div>
+        <div><h3>{item.name} {item.variant}</h3><p>{item.sku} · {item.category} · {price(item.priceCents)} · 库存 {item.stock} · {item.active ? '在售' : '已下架'}</p></div>
         <button className="quiet-button" type="button" disabled={busy} onClick={() => setEditing(item)}>编辑</button>
       </article>)}</div>
     </>}
     {tab === 'orders' && <div className="store-stack">
+      <div className="store-toolbar">
+        <input placeholder="搜索订单号" value={search} onChange={e => { setPage(1); setSearch(e.target.value); }} />
+        <select aria-label="订单状态" value={stage} onChange={e => { setPage(1); setStage(e.target.value); }}>
+          <option value="">全部状态</option>
+          {Object.entries(statusNames).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </select>
+        <button className="quiet-button" disabled={page === 1} onClick={() => setPage(page - 1)}>上一页</button>
+        第 {page} 页
+        <button className="quiet-button" disabled={orders.length < 25} onClick={() => setPage(page + 1)}>下一页</button>
+      </div>
       {!orders.length && <p className="store-empty">暂无已提交的订单。</p>}
       {orders.map(order => <OrderCard order={order} key={order.id}>
         {order.delivery && <p>{order.delivery.name} · {order.delivery.phone} · {order.delivery.address}</p>}
-        {order.status === 'paid' && (order.afterSale?.kind === 'cancel_paid' && order.afterSale.state === 'pending'
-          ? <button className="quiet-button" type="button" onClick={() => setTab('after-sales')}>处理取消申请</button>
+        {role !== 'service' && order.status === 'paid' && (order.afterSale?.kind === 'cancel_paid' && order.afterSale.state === 'pending'
+          ? <span>等待客服处理取消申请</span>
           : shipping === order.id
           ? <form className="ship-form" onSubmit={event => dispatch(event, order)}>
             <input name="carrier" aria-label="承运商" placeholder="承运商" required maxLength={100} />

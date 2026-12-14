@@ -7,3 +7,6 @@ pydantic>=2.12,<3
 python-dotenv>=1.0,<2
 PyYAML>=6.0.2,<7
 uvicorn>=0.34,<1
+
+stripe>=15.6,<16
+psycopg[binary]>=3.2,<4

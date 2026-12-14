@@ -1,0 +1,32 @@
+.ontology { padding: clamp(12px, 2vw, 24px); }
+.ontology fieldset { min-width: 0; margin: 0; border: 0; padding: 16px 0 0; }
+.ontology .store-toolbar { margin: 0 0 16px; justify-content: flex-start; }
+.ontology h2 small, .ontology small { color: #60776f; font-weight: 400; font-size: 13px; }
+.ontology h3 { margin-bottom: 14px; font-size: 16px; }
+.onto-tabs { display: flex; overflow-x: auto; border-bottom: 1px solid #dae7e1; }
+.onto-tabs button { white-space: nowrap; background: transparent; padding: 12px 14px; color: #53675e; border: 0; border-bottom: 3px solid transparent; }
+.onto-tabs [aria-pressed=true] { color: #0e6447; border-color: #15835d; font-weight: 650; }
+.onto-grid { display: grid; grid-template-columns: minmax(0, 1fr) 265px; gap: 16px; }
+.onto-map { height: 540px; border-radius: 10px; background: #f5f9f7; overflow: hidden; }
+.ontology .react-flow__node-default { border: 1px solid #97b8ac; border-radius: 10px; width: 138px; color: #194338; font-size: 16px; }
+.ontology .react-flow__node-default.focused { background: #12583f; color: white; }
+.ontology .react-flow__node-default small { display: block; margin-top: 5px; }
+.ontology .focused small { color: #d0eee4; }
+.ontology .react-flow__edge-text { font-size: 13px; fill: #315648; }
+.ontology .onto-side { max-height: 540px; overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 12px; }
+.onto-side > * { flex-shrink: 0; }
+.onto-field { display: flex; gap: 5px; align-items: center; margin: 8px 0; }
+.onto-field input { flex: 1; width: 100%; }
+.onto-field label { display: flex; align-items: center; }
+.onto-field label input { flex: none; width: auto; }
+.onto-table { overflow: auto; margin: 16px 0; max-height: 480px; }
+.onto-table table { border-collapse: collapse; width: 100%; font-size: 13px; white-space: nowrap; text-align: left; }
+.onto-table th { background: #edf5f1; position: sticky; top: 0; }
+.onto-table th, .onto-table td { padding: 12px; border-bottom: 1px solid #e4ede9; }
+.onto-answer { padding: 15px; background: #eff7f3; white-space: pre-wrap; line-height: 1.7; }
+.onto-question { flex: 1; }
+@media(max-width: 850px) {
+  .onto-grid { grid-template-columns: minmax(0, 1fr); }
+  .onto-map { height: 340px; }
+  .ontology .onto-side { max-height: none; }
+}

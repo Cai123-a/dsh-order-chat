@@ -15,6 +15,20 @@ from .test_app import SKILL, checkout_payload
 
 
 class DshTests(unittest.TestCase):
+    def test_operations_tools(self):
+        root = self.enterContext(TemporaryDirectory())
+        fixture = self.enterContext(FixtureServer())
+        config = Config(Path(root)/"shop.db", mode="dsh", api_key="fixture", base_url=fixture.url)
+        client = self.enterContext(TestClient(create_app(config), base_url="http://localhost"))
+        fixture.tool("mcp__OrderChat__commerce_report", {"topic":"inventory"})
+        fixture.reply("库存已核对")
+        response = client.post("/api/admin/ontology/assistant", json={"question":"补货建议"})
+        self.assertEqual(response.status_code,200,response.text)
+        self.assertIn("MS-01",str(fixture.requests[-1]["messages"]))
+        names = {tool["name"] for tool in fixture.requests[0]["tools"]}
+        self.assertEqual(names,{"mcp__OrderChat__ontology_schema","mcp__OrderChat__ontology_query",
+                                "mcp__OrderChat__commerce_report"})
+
     def test_real_harness_orders_and_extensions(self):
         root = self.enterContext(TemporaryDirectory(prefix="order-chat-dsh-test-"))
         fixture = self.enterContext(FixtureServer())
@@ -89,4 +103,5 @@ class DshTests(unittest.TestCase):
         self.assertEqual(tool_names, {
             "mcp__OrderChat__create_order_draft", "mcp__OrderChat__get_order",
             "mcp__OrderChat__list_orders", "mcp__OrderChat__list_products",
+            "mcp__OrderChat__ontology_schema", "mcp__OrderChat__ontology_query",
         })

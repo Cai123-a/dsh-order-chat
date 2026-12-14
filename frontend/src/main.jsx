@@ -3,9 +3,10 @@ import { createRoot } from 'react-dom/client';
 import {
   ArrowRight, ArrowUp, AudioLines, BookOpen, Check, ChevronRight, CircleAlert,
   Clock3, Headphones, Keyboard, LayoutGrid, Monitor, Mouse,
-  Package, PanelRight, Plus, ReceiptText, Settings, ShoppingBag, ShoppingCart, Sparkles,
+  UserRound, Package, PanelRight, Plus, ReceiptText, Settings, ShoppingBag, ShoppingCart, Sparkles,
 } from 'lucide-react';
 import { ExtensionCenter } from './extensions.jsx';
+import { Account } from './management.jsx';
 import { Admin, AdminAccess } from './admin.jsx';
 import { CartPage, CheckoutPage, OrderPage, Shop, StoreError, statusNames } from './storefront.jsx';
 import './styles.css';
@@ -22,7 +23,7 @@ const productIcons = { 'KB-01': Keyboard, 'MS-01': Mouse, 'ST-01': Monitor, 'HD-
 const navigation = [
   ['shop', '商城', LayoutGrid], ['chat', 'AI 导购', Sparkles],
   ['cart', '购物车', ShoppingCart], ['orders', '我的订单', ReceiptText],
-  ['admin', '运营后台', Settings],
+  ['account', '账号', UserRound], ['admin', '运营后台', Settings],
 ];
 
 function route() {
@@ -43,11 +44,33 @@ async function api(path, payload, method = payload === undefined ? 'GET' : 'POST
   if (response.status === 204) return null;
   const data = await response.json().catch(() => null);
   if (!response.ok || !data) {
-    const error = new Error(data?.error || '连接服务失败，请稍后重试。');
+    const error = new Error(data?.error || (response.status === 422 && '请检查填写的格式、长度及数值范围。') || '连接服务失败，请稍后重试。');
     error.status = response.status;
     throw error;
   }
   return data;
+}
+
+async function streamChat(payload, progress, signal) {
+  const response = await fetch('/api/chat', {
+    method: 'POST', signal, body: JSON.stringify(payload),
+    headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson' },
+  });
+  if (!response.ok) throw new Error((await response.json()).error);
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = '';
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) throw new Error('导购连接中断，请重试。');
+    const lines = (buffer + value).split('\n');
+    buffer = lines.pop();
+    for (const line of lines) {
+      const update = JSON.parse(line);
+      if (update.error) throw new Error(update.error);
+      if (update.result) return update.result;
+      progress(update.status);
+    }
+  }
 }
 
 function loadMessages() {
@@ -117,7 +140,9 @@ function Overview({ catalog, orders, pending, send, shown }) {
 }
 
 function App() {
-  const [messages, setMessages] = useState(loadMessages);
+  const controller = useRef(null);
+  const [progress, setProgress] = useState('');
+  const [messages, setMessages] = useState([]);
   const [health, setHealth] = useState(null);
   const [catalog, setCatalog] = useState([]);
   const [orders, setOrders] = useState([]);
@@ -143,6 +168,7 @@ function App() {
     try {
       const status = await api('/health');
       await refreshCommerce();
+      setMessages(status.user ? (await api('/history')).messages : loadMessages());
       setHealth(status);
       setError('');
     } catch {
@@ -159,7 +185,7 @@ function App() {
     return () => window.removeEventListener('hashchange', navigate);
   }, []);
   useEffect(() => {
-    try { localStorage.setItem(storageKey, JSON.stringify(messages.slice(-100))); } catch { /* storage unavailable */ }
+    try { if (health && !health.user) localStorage.setItem(storageKey, JSON.stringify(messages.slice(-100))); } catch { /* storage unavailable */ }
     if (feed.current && messages.length) feed.current.scrollTop = feed.current.scrollHeight;
   }, [messages, pending, page]);
 
@@ -174,12 +200,14 @@ function App() {
     setError('');
     setPending(true);
     try {
-      const { reply, draft, warnings } = await api('/chat', { message, history });
-      setMessages(old => [...old, { id: crypto.randomUUID(), role: 'assistant', content: reply, draft, warnings }]);
+      controller.current = new AbortController();
+      setProgress('正在连接导购');
+      const { reply, draft, warnings, products } = await streamChat({ message, history }, setProgress, controller.current.signal);
+      setMessages(old => [...old, { id: crypto.randomUUID(), role: 'assistant', content: reply, draft, warnings, products }]);
     } catch (failure) {
       setMessages(old => old.filter(item => item.id !== entry.id));
       setInput(message);
-      setError(failure.message);
+      if (failure.name !== "AbortError") setError(failure.message);
     } finally {
       setPending(false);
     }
@@ -199,7 +227,8 @@ function App() {
   }
 
   async function orderAction(number, action) {
-    const { order } = await api('/orders/' + number + '/' + action, {});
+    const { order, url } = await api('/orders/' + number + '/' + action, {});
+    if (url) { location.assign(url); return; }
     setOrders(old => old.map(item => item.id === order.id ? order : item));
     if (action === 'cancel') await refreshCommerce();
   }
@@ -217,6 +246,7 @@ function App() {
 
   function newChat() {
     location.hash = '#chat';
+    if (health.user) void api('/history', undefined, 'DELETE').catch(failure => setError(failure.message));
     setMessages([]);
     setInput('');
     setError('');
@@ -226,6 +256,7 @@ function App() {
 
   const busy = pending;
   const mode = !health ? '服务未连接' : health.mode === 'dsh' ? health.model : '演示模式';
+  const role = adminToken || (!health?.adminProtected && !health?.user) ? 'admin' : health?.user?.role || 'customer';
   const operations = page === 'admin' || page === 'extensions';
   const title = page === 'checkout' ? '结算' : page === 'extensions' ? '扩展管理' : navigation.find(([key]) => key === page)?.[1];
   const links = navigation.map(([key, label, Icon]) => (
@@ -249,6 +280,7 @@ function App() {
           <div><span className="mobile-brand"><AudioLines size={18} /></span><h1>{title}</h1></div>
           <div className="top-actions">
             {page === 'chat' && <>
+              <a className="quiet-button store-anchor" href="#account">人工客服</a>
               <button type="button" className="quiet-button chat-reset" onClick={newChat} disabled={busy}><Plus size={16} /> 新建对话</button>
               <button type="button" className="icon-button mobile-action" aria-label="业务概览" aria-controls="overview" aria-expanded={showOverview} onClick={() => setShowOverview(!showOverview)}><PanelRight size={18} /></button>
             </>}
@@ -257,14 +289,15 @@ function App() {
         </header>
         <nav className="mobile-store-nav" aria-label="移动版商城导航">{links}</nav>
         {!health && error && page !== 'chat' && <div className="connection-notice"><StoreError text={error} /><button type="button" className="quiet-button" onClick={connect}>重试连接</button></div>}
-        {page === 'shop' && <Shop products={catalog} loading={!health} ask={ask} add={async sku => setCart(await api('/cart/' + sku, { quantity: 1 }))} />}
+        {page === 'account' && health && <Account onAddress={address => setHealth(old => ({...old, user: {...old.user, address}}))} request={api} user={health.user} />}
+        {page === 'shop' && <Shop key={draftId} sku={draftId} request={api} products={catalog} loading={!health} ask={ask} add={async sku => setCart(await api('/cart/' + sku, { quantity: 1 }))} />}
         {page === 'cart' && <CartPage cart={cart} request={api} update={setCart} />}
-        {page === 'checkout' && health && <CheckoutPage key={draftId || 'cart'} draftId={draftId} request={api} onOrder={receivedOrder} />}
-        {page === 'orders' && <OrderPage orders={orders} action={orderAction} ask={ask} refresh={refreshCommerce}
+        {page === 'checkout' && health && <CheckoutPage address={health.user?.address} key={draftId || 'cart'} draftId={draftId} request={api} onOrder={receivedOrder} />}
+        {page === 'orders' && <OrderPage stripe={health?.stripe} orders={orders} action={orderAction} ask={ask} refresh={refreshCommerce}
           request={api} updateCase={(id, afterSale) => setOrders(old => old.map(order => order.id === id ? { ...order, afterSale } : order))} />}
-        {operations && health && (health.adminProtected && !adminToken ? <AdminAccess unlock={unlock} />
+        {operations && health && (role === 'customer' ? (health.adminProtected ? <AdminAccess unlock={unlock} /> : <section className="store-page">当前账号为顾客，请使用员工账号登录。</section>)
           : page === 'extensions' ? <ExtensionCenter request={api} mode={health.mode} />
-            : <Admin request={api} onUpdate={() => refreshCommerce().catch(failure => setError(failure.message))} logout={health.adminProtected ? logout : null} />)}
+            : <Admin key={draftId} initialTab={draftId} role={role} request={api} onUpdate={() => refreshCommerce().catch(failure => setError(failure.message))} logout={adminToken ? logout : null} />)}
         {page === 'chat' && <div className="workspace">
           <section className="chat" aria-label="订单对话">
             <div className={'feed' + (messages.length ? '' : ' empty-feed')} ref={feed} aria-live="polite" role="log">
@@ -289,6 +322,12 @@ function App() {
                     {item.role === 'assistant' && <span className="avatar"><Sparkles size={17} /></span>}
                     <div className="message-body">
                       <p>{item.content}</p>
+                      {!item.draft && item.products?.map(sku => {
+                        const product = catalog.find(row => row.sku === sku);
+                        return product && <a className="chat-product" key={sku} href={'#shop/' + sku}>
+                          <strong>{product.name} {product.variant}</strong> {price(product.priceCents)} · 余 {product.stock} 件
+                        </a>;
+                      })}
                       {item.draft && <DraftCard draft={item.draft} busy={busy} confirm={id => { location.hash = '#checkout/' + id; }} />}
                       {Boolean(item.warnings?.length) && <ul className="extension-warnings" aria-label="扩展状态">
                         {item.warnings.map(warning => <li key={warning}>{warning}</li>)}
@@ -296,7 +335,7 @@ function App() {
                     </div>
                   </article>
                 ))}
-                {pending && <div className="message assistant"><span className="avatar"><Sparkles size={17} /></span><div className="message-body"><p>正在处理…</p></div></div>}
+                {pending && <div className="message assistant"><span className="avatar"><Sparkles size={17} /></span><div className="message-body"><p>{progress}…</p><button type="button" className="quiet-button" onClick={() => controller.current?.abort()}>停止等待</button></div></div>}
               </div>}
             </div>
             <div className="compose-area">

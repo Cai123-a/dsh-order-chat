@@ -5,12 +5,12 @@ const money = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY
 export const price = cents => money.format(cents / 100);
 export const statusNames = {
   pending_payment: '待付款', paid: '待发货', shipped: '待收货', completed: '已完成', cancelled: '已取消',
-  refunded: '已退款', confirmed: '旧版订单',
+  refunding: '退款处理中', refunded: '已退款', confirmed: '旧版订单',
 };
 export const afterSaleNames = {
-  pending: '待审核', awaiting_shipment: '待寄回', in_transit: '待商家收货', refunded: '已模拟退款', rejected: '已驳回',
+  pending: '待审核', awaiting_shipment: '待寄回', in_transit: '待商家收货', refunded: '已受理退款', rejected: '已驳回',
 };
-export const afterSaleKinds = { cancel_paid: '付款后取消', return: '整单退货' };
+export const afterSaleKinds = { cancel_paid: '付款后取消', return: '退货' };
 const icons = { 'KB-01': Keyboard, 'MS-01': Mouse, 'ST-01': Monitor, 'HD-01': Headphones };
 
 export function StoreError({ text }) {
@@ -27,8 +27,39 @@ function ProductVisual({ item }) {
   );
 }
 
-export function Shop({ products, add, ask, loading }) {
-  const [filter, setFilter] = useState('');
+function Reviews({ sku, request }) {
+  const [reviews, setReviews] = useState([]);
+  const [error, setError] = useState('');
+  const path = '/reviews/' + sku;
+  async function load() {
+    try { setReviews((await request(path)).items); }
+    catch (failure) { setError(failure.message); }
+  }
+  async function submit(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = Object.fromEntries(new FormData(form));
+    try {
+      await request(path, { stars: Number(data.stars), body: data.body }, 'PUT');
+      setError('');
+      form.reset();
+      await load();
+    } catch (failure) { setError(failure.message); }
+  }
+  return <details onToggle={event => { if (event.currentTarget.open) void load(); }}>
+    <summary>查看评价</summary>
+    {reviews.map((row, i) => <p key={i}>{'★'.repeat(row.stars)} · {row.body}</p>)}
+    <form className="store-form" onSubmit={submit}>
+      <label>收货后评分<select name="stars">{[5,4,3,2,1].map(n => <option key={n}>{n}</option>)}</select></label>
+      <textarea name="body" aria-label="评价内容" placeholder="分享使用感受" required maxLength={100} />
+      <button className="quiet-button">发布评价</button>
+      <StoreError text={error} />
+    </form>
+  </details>;
+}
+
+export function Shop({ products, add, ask, loading, sku, request }) {
+  const [filter, setFilter] = useState(sku || '');
   const [category, setCategory] = useState('');
   const [sort, setSort] = useState('catalog');
   const [busy, setBusy] = useState('');
@@ -37,7 +68,7 @@ export function Shop({ products, add, ask, loading }) {
   const categories = [...new Set(products.map(item => item.category))];
   const query = filter.trim().toLowerCase();
   const visible = products.filter(item => (!category || item.category === category)
-    && [item.name, item.sku, item.description, item.category].some(value => value?.toLowerCase().includes(query)));
+    && [item.name, item.sku, item.description, item.category, item.family, item.variant].some(value => value?.toLowerCase().includes(query)));
   if (sort !== 'catalog') visible.sort((a, b) => (a.priceCents - b.priceCents) * (sort === 'low' ? 1 : -1));
 
   async function addItem(item) {
@@ -77,7 +108,10 @@ export function Shop({ products, add, ask, loading }) {
       <div className="product-grid">
         {visible.map(item => <article className="store-card product-card" key={item.sku}>
           <ProductVisual key={item.imageUrl} item={item} />
-          <div className="product-copy"><small>{item.category} · {item.sku}</small><h3>{item.name}</h3><p>{item.description}</p>
+          <div className="product-copy"><small>{item.category} · {item.sku}</small><h3>{item.name} {item.variant}</h3><p>{item.description} {item.family}</p>
+            {item.family && <div className="store-actions">{products.filter(row => row.family === item.family).map(row =>
+              <a key={row.sku} href={'#shop/' + row.sku}>{row.variant || row.sku}</a>)}</div>}
+            <Reviews sku={item.sku} request={request} />
             <div className="product-price"><strong>{price(item.priceCents)}</strong><small>{item.stock ? '库存 ' + item.stock : '暂时缺货'}</small></div>
             <div className="store-actions">
               <button className="primary" disabled={!item.stock || Boolean(busy)} onClick={() => addItem(item)} type="button"><ShoppingBag size={15} /> 加入购物车</button>
@@ -121,7 +155,7 @@ export function CartPage({ cart, request, update }) {
   </section>;
 }
 
-export function CheckoutPage({ draftId, request, onOrder }) {
+export function CheckoutPage({ address, draftId, request, onOrder }) {
   const [quote, setQuote] = useState(null);
   const [coupon, setCoupon] = useState('');
   const [applied, setApplied] = useState('');
@@ -167,11 +201,11 @@ export function CheckoutPage({ draftId, request, onOrder }) {
     {quote?.items.length > 0 && <div className="store-columns">
       <form className="store-card store-form" onSubmit={submit}>
         <h2><Truck size={20} /> 收货信息</h2>
-        <label>收件人<input name="name" autoComplete="shipping name" required maxLength={100} /></label>
-        <label>联系电话<input name="phone" type="tel" autoComplete="shipping tel" required minLength={7} maxLength={22} /></label>
-        <label>收货地址<textarea name="address" autoComplete="shipping street-address" required minLength={5} maxLength={250} rows={3} /></label>
+        <label>收件人<input name="name" defaultValue={address?.name} autoComplete="shipping name" required maxLength={100} /></label>
+        <label>联系电话<input name="phone" defaultValue={address?.phone} type="tel" autoComplete="shipping tel" required minLength={7} maxLength={22} /></label>
+        <label>收货地址<textarea name="address" defaultValue={address?.address} autoComplete="shipping street-address" required minLength={5} maxLength={250} rows={3} /></label>
         <button className="primary" type="submit" disabled={busy}>提交订单</button>
-        <p className="muted">订单提交后可在「我的订单」进行模拟付款。</p>
+        <p className="muted">订单提交后可在「我的订单」进行测试付款。</p>
       </form>
       <aside className="store-card bill">
         <h2>订单摘要</h2>
@@ -192,6 +226,9 @@ export function OrderCard({ order, details, children }) {
     <header><div><h3>{order.orderNo}</h3><small>{new Date(order.confirmedAt).toLocaleString('zh-CN')}</small></div>
       <span className={'order-state state-' + order.status}>{statusNames[order.status]}</span></header>
     <ul>{order.items.map(item => <li key={item.sku}><span>{item.name} × {item.quantity}</span><span>{price(item.subtotalCents)}</span></li>)}</ul>
+    {order.expiresAt && <p>请在 {new Date(order.expiresAt).toLocaleString('zh-CN')} 前完成付款</p>}
+    {order.events?.length > 0 && <details><summary>订单进度</summary>{order.events.map((row, i) =>
+      <p key={i}>{new Date(row.created).toLocaleString('zh-CN')} · {(row.event === 'refunded' ? '全额退款申请已受理' : statusNames[row.event]) || (row.event === 'arrived' ? '渠道退款成功' : row.event === 'expired' ? '超时关闭' : '部分退款')}</p>)}</details>}
     {order.tracking && <p className="order-tracking"><Truck size={16} /> {order.tracking.carrier} · {order.tracking.number}</p>}
     {details}
     <footer><strong>合计 {price(order.totalCents)}</strong>{children}</footer>
@@ -203,7 +240,7 @@ function CustomerAfterSale({ order, request, update }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const current = order.afterSale;
-  const requesting = ['paid', 'shipped', 'completed'].includes(order.status) && (!current || current.state === 'rejected');
+  const requesting = ['paid', 'shipped', 'completed'].includes(order.status) && (!current || ['rejected', 'refunded'].includes(current.state));
   const isReturn = order.status !== 'paid';
   if (!current && !requesting) return null;
 
@@ -213,6 +250,9 @@ function CustomerAfterSale({ order, request, update }) {
     setBusy(true);
     const data = Object.fromEntries(new FormData(event.currentTarget));
     try {
+      if (!tracking && isReturn) {
+        data.quantities = Object.fromEntries(order.items.map(item => [item.sku, Number(data['qty-' + item.sku])]));
+      }
       const { afterSale } = tracking
         ? await request('/after-sales/' + current.id + '/tracking', data)
         : await request('/orders/' + order.orderNo + '/after-sale', { kind: isReturn ? 'return' : 'cancel_paid', ...data });
@@ -228,7 +268,7 @@ function CustomerAfterSale({ order, request, update }) {
       {current.note && <p>处理说明：{current.note}</p>}
       {current.returnAddress && <p>退货收件信息：{current.returnAddress}</p>}
       {current.tracking && <p>退货物流：{current.tracking.carrier} · {current.tracking.number}</p>}
-      {current.state === 'refunded' && <p>模拟退款金额 {price(current.refundCents)}</p>}
+      {current.state === 'refunded' && <p>退款渠道 {current.channel || '本地模拟'} · 金额 {price(current.refundCents)}</p>}
       {current.state === 'awaiting_shipment' && <form className="ship-form" onSubmit={event => submit(event, true)}>
         <input name="carrier" aria-label="退货承运商" placeholder="退货承运商" required maxLength={100} />
         <input name="number" aria-label="退货运单号" placeholder="退货运单号" required maxLength={100} />
@@ -236,6 +276,9 @@ function CustomerAfterSale({ order, request, update }) {
       </form>}
     </>}
     {requesting && (opening ? <form className="after-sale-form" onSubmit={submit}>
+      {isReturn && order.items.map(item => <label key={item.sku}>{item.name} · 退货数量
+        <input type="number" name={'qty-' + item.sku} min="0" max={order.remaining[item.sku]} defaultValue={order.remaining[item.sku]} required />
+      </label>)}
       <label>售后原因<textarea name="reason" minLength={2} maxLength={300} rows={2} required /></label>
       <div className="store-actions">
         <button className="primary" type="submit" disabled={busy}>提交售后申请</button>
@@ -248,7 +291,7 @@ function CustomerAfterSale({ order, request, update }) {
   </div>;
 }
 
-export function OrderPage({ orders, action, ask, refresh, request, updateCase }) {
+export function OrderPage({ stripe, orders, action, ask, refresh, request, updateCase }) {
   const [filter, setFilter] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -281,7 +324,7 @@ export function OrderPage({ orders, action, ask, refresh, request, updateCase })
         {order.status === 'pending_payment' && <>
           {confirm === order.id ? <><button className="quiet-button" type="button" disabled={busy} onClick={() => perform(order, 'cancel')}>确认取消订单</button><button className="quiet-button" type="button" onClick={() => setConfirm(null)}>返回</button></>
             : <button className="quiet-button" type="button" onClick={() => setConfirm(order.id)}>取消订单</button>}
-          <button className="primary" type="button" disabled={busy} onClick={() => perform(order, 'pay')}>模拟付款</button>
+          <button className="primary" type="button" disabled={busy} onClick={() => perform(order, 'pay')}>{stripe ? 'Stripe 测试付款' : '模拟付款'}</button>
         </>}
         {order.status === 'shipped' && <button className="primary" type="button" disabled={busy} onClick={() => perform(order, 'receive')}>确认收货</button>}
         <button className="quiet-button" type="button" onClick={() => ask('查一下我的订单 ' + order.orderNo)}>问 AI</button>

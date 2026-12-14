@@ -284,3 +284,14 @@ ul { list-style: none; padding: 0; }
   .starter-arrow { width: 12px; }
   .compose-area, .messages { padding-inline: 12px; }
 }
+
+.metric { padding: 20px; background: linear-gradient(135deg, #fff, #f1f8f4); }
+.metric h2 { margin-top: 8px; color: #145740; font-variant-numeric: tabular-nums; }
+.store-page summary, .extensions summary { cursor: pointer; color: var(--green); font-size: 14px; }
+.store-line { overflow-wrap: anywhere; }
+.mobile-store-nav { overflow-x: auto; }
+.mobile-store-nav .thread { min-width: 54px; }
+
+.chat-product { display: block; margin-top: 8px; padding: 12px; background: #eff8f4; border-radius: 8px; color: #135742; text-decoration: none; }
+.product-copy details { margin: 10px 0; }
+.product-copy .store-form { padding: 10px 0; }
