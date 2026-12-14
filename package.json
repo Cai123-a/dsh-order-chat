@@ -1,0 +1,16 @@
+{
+  "name": "dsh-order-chat",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": ["backend", "frontend"],
+  "engines": { "node": ">=24.9.0" },
+  "scripts": {
+    "dev": "concurrently -k -n API,WEB \"npm run dev -w backend\" \"npm run dev -w frontend\"",
+    "build": "npm run build -w frontend",
+    "start": "concurrently -k -n API,WEB \"npm run start -w backend\" \"npm run preview -w frontend\"",
+    "test": "npm run test -w backend",
+    "test:dsh": "npm run test:dsh -w backend"
+  },
+  "devDependencies": { "concurrently": "^9.2.1" }
+}
