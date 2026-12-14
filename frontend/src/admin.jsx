@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Ontology } from './ontology.jsx';
+import { Store, Workflow, ShieldCheck, RefreshCw, LogOut } from 'lucide-react';
+import { ExtensionCenter } from './extensions.jsx';
+import { Analytics, Ontology } from './ontology.jsx';
 import { Management, Tickets } from './management.jsx';
 import { statusNames, OrderCard, StoreError, price } from './storefront.jsx';
 import { AfterSalesAdmin, InventoryLog } from './operations.jsx';
@@ -58,18 +60,34 @@ function ProductForm({ item, save, close, busy }) {
   </form>;
 }
 
-const tabs = {
-  report: '经营看板', ontology: '本体中心', products: '商品与库存', orders: '订单履约', movements: '库存流水',
-  'after-sales': '售后管理', tickets: '客服工单', coupons: '优惠券', team: '账号与审计',
-};
+const groups = [
+  {
+    title: '商城运营', icon: Store,
+    pages: {
+      report: '经营看板', analytics: '经营分析', products: '商品与库存', movements: '库存流水',
+      orders: '订单履约', 'after-sales': '售后管理', tickets: '客服工单', coupons: '优惠券',
+    },
+  },
+  { title: '技术配置', icon: Workflow, pages: { ontology: 'Ontology 本体', mcp: 'MCP 服务', skill: 'Skills' } },
+  { title: '系统管理', icon: ShieldCheck, pages: { team: '账号与审计' } },
+];
+
+function navigate(key) {
+  location.hash = '#admin/' + key;
+}
+
 const access = {
-  admin: Object.keys(tabs), operator: ['products', 'movements', 'coupons'],
+  admin: groups.flatMap(group => Object.keys(group.pages)), operator: ['products', 'movements', 'coupons'],
   warehouse: ['orders', 'movements'], service: ['after-sales', 'tickets', 'orders'], finance: ['report'],
 };
 
-export function Admin({ request, onUpdate, logout, role, initialTab }) {
+export function Admin({ request, onUpdate, logout, role, section, mode }) {
   const allowed = access[role];
-  const [tab, setTab] = useState(allowed.includes(initialTab) ? initialTab : allowed[0]);
+  const tab = allowed.includes(section) ? section : allowed[0];
+  const visible = groups.filter(group => allowed.some(key => Object.hasOwn(group.pages, key)));
+  const active = visible.find(group => Object.hasOwn(group.pages, tab));
+  const needsProducts = ['products', 'movements', 'analytics'].includes(tab);
+  const needsOrders = tab === 'orders';
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [stage, setStage] = useState('');
@@ -87,16 +105,22 @@ export function Admin({ request, onUpdate, logout, role, initialTab }) {
     setError('');
     try {
       const [stock, sales] = await Promise.all([
-        allowed.includes('products') ? request('/admin/products') : request('/catalog'),
-        allowed.includes('orders') ? request('/admin/orders?' + new URLSearchParams({ page, search, stage })) : { orders: [] },
+        needsProducts ? request(allowed.includes('products') ? '/admin/products' : '/catalog') : { items: [] },
+        needsOrders ? request('/admin/orders?' + new URLSearchParams({ page, search, stage })) : { orders: [] },
       ]);
       if (version !== sequence.current) return;
       setProducts(stock.items);
       setOrders(sales.orders);
       setEditing(null);
-    } catch (failure) { setError(failure.message); }
+    } catch (failure) {
+      if (version === sequence.current) setError(failure.message);
+    }
   }
-  useEffect(() => { void load(); }, [page, stage, search]);
+  useEffect(() => {
+    setShipping(null);
+    void load();
+    return () => { sequence.current++; };
+  }, [tab, page, stage, search]);
 
   async function save(fields, isNew) {
     setError('');
@@ -125,15 +149,33 @@ export function Admin({ request, onUpdate, logout, role, initialTab }) {
   }
 
   return <section className="store-page">
-    <div className="store-toolbar admin-toolbar">
-      {allowed.map(key => <button className={tab === key ? 'primary' : 'quiet-button'} key={key}
-        type="button" onClick={() => setTab(key)}>{tabs[key]}</button>)}
-      {role === 'admin' && <a className="quiet-button store-anchor" href="#extensions">扩展管理</a>}
-      <button className="quiet-button" type="button" onClick={() => { setRevision(value => value + 1); void load(); }}>刷新</button>
-      {logout && <button className="quiet-button" type="button" onClick={logout}>退出后台</button>}
-    </div>
+    <header className="admin-nav">
+      <div className="admin-nav-head">
+        {visible.length > 1 && <nav aria-label="后台分区">
+          {visible.map(group => {
+            const Icon = group.icon;
+            const first = Object.keys(group.pages).find(key => allowed.includes(key));
+            return <a key={group.title} href={'#admin/' + (group === active ? tab : first)}
+              aria-current={group === active ? 'location' : undefined}><Icon size={17} />{group.title}</a>;
+          })}
+        </nav>}
+        <div className="admin-tools">
+          {!['ontology', 'skill', 'mcp'].includes(tab) && <button className="quiet-button" type="button"
+            aria-label="刷新" title="刷新" onClick={() => { setRevision(value => value + 1); void load(); }}>
+            <RefreshCw size={15} /><span>刷新</span></button>}
+          {logout && <button className="quiet-button" type="button" aria-label="退出后台" title="退出后台" onClick={logout}>
+            <LogOut size={15} /><span>退出后台</span></button>}
+        </div>
+      </div>
+      <nav className="admin-sections" aria-label={active.title + '功能'}>
+        {Object.entries(active.pages).filter(([key]) => allowed.includes(key)).map(([key, label]) =>
+          <a key={key} href={'#admin/' + key} aria-current={tab === key ? 'page' : undefined}>{label}</a>)}
+      </nav>
+    </header>
     <StoreError text={error} />
-    {tab === 'ontology' && <Ontology request={request} products={products} navigate={setTab} onUpdate={() => { void load(); void onUpdate(); }} />}
+    {tab === 'ontology' && <Ontology request={request} navigate={navigate} onUpdate={onUpdate} />}
+    {tab === 'analytics' && <Analytics key={revision} request={request} products={products} mode={mode} navigate={navigate} />}
+    {['mcp', 'skill'].includes(tab) && <ExtensionCenter key={tab} request={request} mode={mode} kind={tab} />}
     {['report', 'team', 'coupons'].includes(tab) && <Management key={tab + revision} request={request} tab={tab} />}
     {tab === 'tickets' && <Tickets request={request} staff key={revision} />}
     {tab === 'movements' && <InventoryLog request={request} products={products} revision={revision} />}

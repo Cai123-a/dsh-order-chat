@@ -5,7 +5,6 @@ import {
   Clock3, Headphones, Keyboard, LayoutGrid, Monitor, Mouse,
   UserRound, Package, PanelRight, Plus, ReceiptText, Settings, ShoppingBag, ShoppingCart, Sparkles,
 } from 'lucide-react';
-import { ExtensionCenter } from './extensions.jsx';
 import { Account } from './management.jsx';
 import { Admin, AdminAccess } from './admin.jsx';
 import { CartPage, CheckoutPage, OrderPage, Shop, StoreError, statusNames } from './storefront.jsx';
@@ -28,7 +27,8 @@ const navigation = [
 
 function route() {
   const [section, id] = location.hash.slice(1).split('/');
-  return [navigation.some(([key]) => key === section) || ['checkout', 'extensions'].includes(section) ? section : 'shop', id];
+  if (section === 'extensions') return ['admin', id === 'skill' ? 'skill' : 'mcp'];
+  return [navigation.some(([key]) => key === section) || section === 'checkout' ? section : 'shop', id];
 }
 
 async function api(path, payload, method = payload === undefined ? 'GET' : 'POST', token = sessionStorage.getItem('dsh-store-admin')) {
@@ -257,10 +257,9 @@ function App() {
   const busy = pending;
   const mode = !health ? '服务未连接' : health.mode === 'dsh' ? health.model : '演示模式';
   const role = adminToken || (!health?.adminProtected && !health?.user) ? 'admin' : health?.user?.role || 'customer';
-  const operations = page === 'admin' || page === 'extensions';
-  const title = page === 'checkout' ? '结算' : page === 'extensions' ? '扩展管理' : navigation.find(([key]) => key === page)?.[1];
+  const title = page === 'checkout' ? '结算' : navigation.find(([key]) => key === page)?.[1];
   const links = navigation.map(([key, label, Icon]) => (
-    <a key={key} href={'#' + key} className={'thread rail-link' + ((key === page || (key === 'admin' && operations)) ? ' active' : '')}
+    <a key={key} href={'#' + key} className={'thread rail-link' + (key === page ? ' active' : '')}
       aria-current={page === key ? 'page' : undefined}>
       <Icon size={17} /><span>{label}{key === 'cart' && cart?.count ? ' (' + cart.count + ')' : ''}</span>
     </a>
@@ -295,9 +294,8 @@ function App() {
         {page === 'checkout' && health && <CheckoutPage address={health.user?.address} key={draftId || 'cart'} draftId={draftId} request={api} onOrder={receivedOrder} />}
         {page === 'orders' && <OrderPage stripe={health?.stripe} orders={orders} action={orderAction} ask={ask} refresh={refreshCommerce}
           request={api} updateCase={(id, afterSale) => setOrders(old => old.map(order => order.id === id ? { ...order, afterSale } : order))} />}
-        {operations && health && (role === 'customer' ? (health.adminProtected ? <AdminAccess unlock={unlock} /> : <section className="store-page">当前账号为顾客，请使用员工账号登录。</section>)
-          : page === 'extensions' ? <ExtensionCenter request={api} mode={health.mode} />
-            : <Admin key={draftId} initialTab={draftId} role={role} request={api} onUpdate={() => refreshCommerce().catch(failure => setError(failure.message))} logout={adminToken ? logout : null} />)}
+        {page === 'admin' && health && (role === 'customer' ? (health.adminProtected ? <AdminAccess unlock={unlock} /> : <section className="store-page">当前账号为顾客，请使用员工账号登录。</section>)
+          : <Admin key={role} mode={health.mode} section={draftId} role={role} request={api} onUpdate={() => refreshCommerce().catch(failure => setError(failure.message))} logout={adminToken ? logout : null} />)}
         {page === 'chat' && <div className="workspace">
           <section className="chat" aria-label="订单对话">
             <div className={'feed' + (messages.length ? '' : ' empty-feed')} ref={feed} aria-live="polite" role="log">

@@ -108,8 +108,7 @@ function InstallForm({ kind, install, close, busy }) {
   );
 }
 
-export function ExtensionCenter({ request, mode }) {
-  const [kind, setKind] = useState('mcp');
+export function ExtensionCenter({ request, mode, kind }) {
   const [versions, setVersions] = useState([]);
   const [entries, setEntries] = useState(null);
   const [adding, setAdding] = useState(false);
@@ -117,6 +116,7 @@ export function ExtensionCenter({ request, mode }) {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [probe, setProbe] = useState(null);
+  const history = versions.filter(row => row.kind === kind);
   const selected = entries?.filter(entry => entry.kind === kind) ?? [];
   const Icon = kind === 'mcp' ? Plug2 : BookOpen;
 
@@ -153,34 +153,25 @@ export function ExtensionCenter({ request, mode }) {
     });
   }
 
-  function select(nextKind) {
-    setKind(nextKind);
-    setAdding(false);
-    setRemoving(null);
-    setError('');
-  }
-
   return (
     <section className="extensions" aria-label="扩展管理">
       <div className="extensions-content">
         <div className="extension-page-head">
-          <div><h1>扩展管理</h1><p>安装 MCP 服务和 Skills，为订单助手接入更多业务能力。</p></div>
+          <div><h2>{kind === 'mcp' ? 'MCP 服务' : 'Skills'}</h2>
+            <p>{kind === 'mcp' ? '连接外部工具，测试服务并设置使用范围。' : '导入 Markdown 技能，配置助手可用的业务流程。'}</p>
+          </div>
           <button type="button" className="primary extension-add" onClick={() => setAdding(!adding)} disabled={Boolean(busy)}>
             <Plus size={17} /> {kind === 'mcp' ? '添加 MCP' : '导入 Skill'}
           </button>
         </div>
         {mode === 'demo' && <p className="extension-mode"><CircleAlert size={16} /> 当前为演示模式。可以管理扩展和测试 MCP，启用的扩展在 DSH 对话中使用。</p>}
-        <div className="extension-tabs" aria-label="扩展类型">
-          <button type="button" aria-pressed={kind === 'mcp'} onClick={() => select('mcp')} disabled={Boolean(busy)}><Plug2 size={17} /> MCP 服务</button>
-          <button type="button" aria-pressed={kind === 'skill'} onClick={() => select('skill')} disabled={Boolean(busy)}><BookOpen size={17} /> Skills</button>
-        </div>
         {error && <div className="notice" role="alert"><CircleAlert size={17} />
           <span>{error}</span>{entries === null && <button type="button" onClick={load}>重试</button>}
         </div>}
         <details onToggle={e => { if (e.currentTarget.open) void load(); }}>
           <summary>已卸载版本</summary>
-          {!versions.length && <p>暂无备份。</p>}
-          {versions.map(row => <p key={row.id}>{row.kind} · {row.name} · {new Date(row.created).toLocaleString('zh-CN')}
+          {!history.length && <p>暂无备份。</p>}
+          {history.map(row => <p key={row.id}>{row.kind} · {row.name} · {new Date(row.created).toLocaleString('zh-CN')}
             <button disabled={!!busy} className="quiet-button" onClick={() => {
               if (confirm('将替换同名扩展并停用，确认恢复？')) void change('restore', () => request('/extensions/history/' + row.id, {}));
             }}>恢复并停用</button>

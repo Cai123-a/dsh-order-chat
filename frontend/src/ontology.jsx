@@ -5,7 +5,7 @@ import { StoreError } from './storefront.jsx';
 import './ontology.css';
 
 const base = '/admin/ontology';
-const tabs = ['关系图谱', '对象查询', '动作与规则', '经营分析', '版本管理'];
+const tabs = ['关系图谱', '对象查询', '动作与规则', '版本管理'];
 const topics = { sales: '销售对比', inventory: '补货建议', returns: '退货分析', marketing: '会员召回', crossSell: '交叉推荐', impact: '降价模拟' };
 const actions = { stock: '调整可售库存', price: '修改售价（分）', ship: '订单发货' };
 const rules = { horizon: '补货覆盖天数', inactiveDays: '召回沉默天数', spendCents: '召回消费门槛（分）', maxAdjustment: '单次库存调整上限', maxDiscount: '最大降价幅度（%）' };
@@ -185,16 +185,30 @@ function Lookup({ run, data, start, onUpdate }) {
   </>;
 }
 
-function Analytics({ run, mode, products, navigate }) {
+export function Analytics({ request, mode, products, navigate }) {
+  const [error,setError] = useState('');
+  const [busy,setBusy] = useState(false);
   const [topic,setTopic] = useState('inventory');
   const [result,setResult] = useState(null);
   async function submit(event, ask) {
     event.preventDefault();
     const data = Object.fromEntries(new FormData(event.currentTarget));
     if (data.percent) data.percent = Number(data.percent);
-    setResult(await run(ask ? '/assistant' : '/report', ask ? data : {...data,topic}));
+    setBusy(true);
+    setError('');
+    setResult(null);
+    try {
+      setResult(await request(base + (ask ? '/assistant' : '/report'), ask ? data : {...data,topic}));
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setBusy(false);
+    }
   }
-  return <>
+  return <section className="store-card ontology">
+    <StoreError text={error} />
+    {busy && <p role="status">正在分析…</p>}
+    <fieldset disabled={busy}>
     <h3>经营助手 · {mode === 'dsh' ? 'DeepSeek Harness' : '本地规则演示'}</h3>
     <form className="store-toolbar" onSubmit={e => submit(e,true)}>
       <input className="onto-question" name="question" required minLength={2} maxLength={1000} placeholder="例如，哪些商品需要补货？或 KB-01 降价 10% 有什么影响？" />
@@ -211,10 +225,11 @@ function Analytics({ run, mode, products, navigate }) {
     </form>
     {result && ['marketing','crossSell'].includes(topic) && <button className="quiet-button" onClick={() => navigate('coupons')}>前往创建优惠券</button>}
     {result && <><p className="onto-answer">{result.summary}</p>{!!result.rows.length && <Table rows={result.rows} />}</>}
-  </>;
+    </fieldset>
+  </section>;
 }
 
-export function Ontology({ request, products, onUpdate, navigate }) {
+export function Ontology({ request, onUpdate, navigate }) {
   const [data,setData] = useState(null);
   const [model,change] = useState(null);
   const [selected,select] = useState('Order');
@@ -291,8 +306,7 @@ export function Ontology({ request, products, onUpdate, navigate }) {
       {tab === tabs[2] && <><h3>商城业务动作</h3><Table rows={data.actions} controls={row =>
         row.tab.startsWith('#') ? <a href={row.tab}>前往办理</a> : <button className="quiet-button" onClick={() => navigate(row.tab)}>前往办理</button>}
         fields={{object:'对象',name:'动作',condition:'执行条件',role:'办理人'}} /></>}
-      {tab === tabs[3] && <Analytics run={run} products={products} mode={data.mode} navigate={navigate} />}
-      {tab === tabs[4] && <div className="store-stack">
+      {tab === tabs[3] && <div className="store-stack">
         {[...data.versions,{id:0,actor:'内置模型'}].map(row => <div className="store-line" key={row.id}>
           <div><strong>v{row.id} · {row.actor}</strong><p>{row.created && new Date(row.created).toLocaleString('zh-CN')}</p></div>
           <button className="quiet-button" onClick={() => restore(row.id)}>载入为草稿</button>
