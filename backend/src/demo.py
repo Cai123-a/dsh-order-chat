@@ -1,6 +1,7 @@
 import re
 
 from .catalog import Catalog
+from .after_sales import STATE_NAMES
 from .orders import STAGES, OrderError, Orders
 
 ALIASES = {
@@ -38,7 +39,9 @@ def demo_reply(message: str, history: list[dict], turn_id: str, orders: Orders) 
         items = "、".join(f"{item['name']} × {item['quantity']}" for item in order["items"])
         tracking = order["tracking"]
         shipment = f" 物流：{tracking['carrier']} {tracking['number']}。" if tracking else ""
-        return f"订单 {order['orderNo']} · {STAGES[order['status']]}。商品：{items}，合计 {_money(order['totalCents'])}。{shipment}"
+        case = order["afterSale"]
+        service = f" 售后：{STATE_NAMES[case['state']]}。" if case else ""
+        return f"订单 {order['orderNo']} · {STAGES[order['status']]}。商品：{items}，合计 {_money(order['totalCents'])}。{shipment}{service}"
     if "订单" in message and re.search("查询|查看|最近|列出|我的|有哪些|查一下", message):
         recent = orders.recent(5)
         if not recent:

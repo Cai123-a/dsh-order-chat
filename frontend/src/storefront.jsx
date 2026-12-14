@@ -4,8 +4,13 @@ import { ArrowRight, Headphones, Keyboard, Monitor, Mouse, Package, ShoppingBag,
 const money = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY' });
 export const price = cents => money.format(cents / 100);
 export const statusNames = {
-  pending_payment: '待付款', paid: '待发货', shipped: '待收货', completed: '已完成', cancelled: '已取消', confirmed: '旧版订单',
+  pending_payment: '待付款', paid: '待发货', shipped: '待收货', completed: '已完成', cancelled: '已取消',
+  refunded: '已退款', confirmed: '旧版订单',
 };
+export const afterSaleNames = {
+  pending: '待审核', awaiting_shipment: '待寄回', in_transit: '待商家收货', refunded: '已模拟退款', rejected: '已驳回',
+};
+export const afterSaleKinds = { cancel_paid: '付款后取消', return: '整单退货' };
 const icons = { 'KB-01': Keyboard, 'MS-01': Mouse, 'ST-01': Monitor, 'HD-01': Headphones };
 
 export function StoreError({ text }) {
@@ -182,17 +187,68 @@ export function CheckoutPage({ draftId, request, onOrder }) {
   </section>;
 }
 
-export function OrderCard({ order, children }) {
+export function OrderCard({ order, details, children }) {
   return <article className="store-card order-card">
     <header><div><h3>{order.orderNo}</h3><small>{new Date(order.confirmedAt).toLocaleString('zh-CN')}</small></div>
       <span className={'order-state state-' + order.status}>{statusNames[order.status]}</span></header>
     <ul>{order.items.map(item => <li key={item.sku}><span>{item.name} × {item.quantity}</span><span>{price(item.subtotalCents)}</span></li>)}</ul>
     {order.tracking && <p className="order-tracking"><Truck size={16} /> {order.tracking.carrier} · {order.tracking.number}</p>}
+    {details}
     <footer><strong>合计 {price(order.totalCents)}</strong>{children}</footer>
   </article>;
 }
 
-export function OrderPage({ orders, action, ask, refresh }) {
+function CustomerAfterSale({ order, request, update }) {
+  const [opening, setOpening] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const current = order.afterSale;
+  const requesting = ['paid', 'shipped', 'completed'].includes(order.status) && (!current || current.state === 'rejected');
+  const isReturn = order.status !== 'paid';
+  if (!current && !requesting) return null;
+
+  async function submit(event, tracking = false) {
+    event.preventDefault();
+    setError('');
+    setBusy(true);
+    const data = Object.fromEntries(new FormData(event.currentTarget));
+    try {
+      const { afterSale } = tracking
+        ? await request('/after-sales/' + current.id + '/tracking', data)
+        : await request('/orders/' + order.orderNo + '/after-sale', { kind: isReturn ? 'return' : 'cancel_paid', ...data });
+      update(order.id, afterSale);
+      setOpening(false);
+    } catch (failure) { setError(failure.message); }
+    finally { setBusy(false); }
+  }
+
+  return <div className="after-sale-box">
+    {current && <>
+      <p><strong>{afterSaleKinds[current.kind]}</strong><span className="order-state">{afterSaleNames[current.state]}</span></p>
+      {current.note && <p>处理说明：{current.note}</p>}
+      {current.returnAddress && <p>退货收件信息：{current.returnAddress}</p>}
+      {current.tracking && <p>退货物流：{current.tracking.carrier} · {current.tracking.number}</p>}
+      {current.state === 'refunded' && <p>模拟退款金额 {price(current.refundCents)}</p>}
+      {current.state === 'awaiting_shipment' && <form className="ship-form" onSubmit={event => submit(event, true)}>
+        <input name="carrier" aria-label="退货承运商" placeholder="退货承运商" required maxLength={100} />
+        <input name="number" aria-label="退货运单号" placeholder="退货运单号" required maxLength={100} />
+        <button className="primary" type="submit" disabled={busy}>提交退货运单</button>
+      </form>}
+    </>}
+    {requesting && (opening ? <form className="after-sale-form" onSubmit={submit}>
+      <label>售后原因<textarea name="reason" minLength={2} maxLength={300} rows={2} required /></label>
+      <div className="store-actions">
+        <button className="primary" type="submit" disabled={busy}>提交售后申请</button>
+        <button className="quiet-button" type="button" onClick={() => setOpening(false)} disabled={busy}>返回</button>
+      </div>
+    </form> : <button className="quiet-button" type="button" onClick={() => setOpening(true)}>
+      {isReturn ? '申请退货' : '申请取消并退款'}
+    </button>)}
+    <StoreError text={error} />
+  </div>;
+}
+
+export function OrderPage({ orders, action, ask, refresh, request, updateCase }) {
   const [filter, setFilter] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -219,7 +275,8 @@ export function OrderPage({ orders, action, ask, refresh }) {
     </div>
     <StoreError text={error} />
     {!visible.length && <p className="store-empty">没有符合条件的订单。 <a href="#shop">继续购物</a></p>}
-    <div className="store-stack">{visible.map(order => <OrderCard order={order} key={order.id}>
+    <div className="store-stack">{visible.map(order => <OrderCard order={order} key={order.id}
+      details={<CustomerAfterSale order={order} request={request} update={updateCase} />}>
       <div className="store-actions">
         {order.status === 'pending_payment' && <>
           {confirm === order.id ? <><button className="quiet-button" type="button" disabled={busy} onClick={() => perform(order, 'cancel')}>确认取消订单</button><button className="quiet-button" type="button" onClick={() => setConfirm(null)}>返回</button></>

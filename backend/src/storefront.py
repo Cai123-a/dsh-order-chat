@@ -2,10 +2,11 @@ from typing import Annotated, Literal
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field, StringConstraints, ValidationError, field_validator
 
 from .cart import Cart
+from .after_sales import AfterSales
 from .catalog import Catalog
 from .errors import ApiError
 from .orders import Orders
@@ -76,9 +77,24 @@ class Tracking(BaseModel):
     number: Text
 
 
+class AfterSaleRequest(BaseModel):
+    kind: Literal["cancel_paid", "return"]
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=300)]
+
+
+class Review(BaseModel):
+    note: Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)] = ""
+    returnAddress: Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)] = ""
+
+
+class ReceiveReturn(Review):
+    restock: Annotated[bool, Field(strict=True)]
+
+
 def store_routes(config: Config, read_json) -> APIRouter:
     router = APIRouter(prefix="/api")
     catalog = Catalog(config.filename)
+    after_sales = AfterSales(config.filename)
 
     def orders(request: Request) -> Orders:
         return Orders(config.filename, request.state.customer)
@@ -92,7 +108,7 @@ def store_routes(config: Config, read_json) -> APIRouter:
             labels = {"delivery.name": "收件人", "delivery.phone": "联系电话", "delivery.address": "收货地址",
                       "priceCents": "商品价格", "stock": "库存", "quantity": "购买数量", "sku": "商品编号",
                       "name": "商品名称", "category": "商品分类", "carrier": "承运商", "number": "运单号",
-                      "imageUrl": "商品图片链接"}
+                      "imageUrl": "商品图片链接", "reason": "售后原因", "note": "处理说明"}
             raise ApiError("请检查" + labels.get(field, "提交内容") + "。") from error
 
     @router.get("/cart")
@@ -124,6 +140,16 @@ def store_routes(config: Config, read_json) -> APIRouter:
             str(change.draftId) if change.draftId else None,
         )}
 
+    @router.post("/orders/{number}/after-sale", status_code=201)
+    async def request_after_sale(number: str, request: Request):
+        data = await body(request, AfterSaleRequest)
+        return {"afterSale": after_sales.request(request.state.customer, number.upper(), data.kind, data.reason)}
+
+    @router.post("/after-sales/{case_id}/tracking")
+    async def send_return_tracking(case_id: UUID, request: Request):
+        tracking = await body(request, Tracking)
+        return {"afterSale": after_sales.send_tracking(request.state.customer, str(case_id), tracking.model_dump())}
+
     @router.post("/orders/{number}/{action}")
     def order_action(number: str, action: Literal["pay", "cancel", "receive"], request: Request):
         return {"order": orders(request).transition(number.upper(), action)}
@@ -131,6 +157,10 @@ def store_routes(config: Config, read_json) -> APIRouter:
     @router.get("/admin/products")
     def all_products():
         return {"items": catalog.list(include_inactive=True)}
+
+    @router.get("/admin/inventory/movements")
+    def inventory_movements(sku: Annotated[str, Query(max_length=20)] = "", before: Annotated[int, Query(gt=0)] | None = None):
+        return catalog.movements(sku.strip().upper(), before)
 
     @router.post("/admin/products", status_code=201)
     async def new_product(request: Request):
@@ -150,5 +180,21 @@ def store_routes(config: Config, read_json) -> APIRouter:
     async def ship_order(number: str, request: Request):
         tracking = await body(request, Tracking)
         return {"order": Orders(config.filename).transition(number.upper(), "ship", tracking.model_dump())}
+
+    @router.get("/admin/after-sales")
+    def all_cases(state: Literal["", "pending", "awaiting_shipment", "in_transit", "refunded", "rejected"] = ""):
+        return {"cases": after_sales.list(state)}
+
+    @router.post("/admin/after-sales/{case_id}/receive")
+    async def receive_return(case_id: UUID, request: Request):
+        data = await body(request, ReceiveReturn)
+        return {"afterSale": after_sales.review(str(case_id), "receive", data.note, data.restock)}
+
+    @router.post("/admin/after-sales/{case_id}/{action}")
+    async def review_case(case_id: UUID, action: Literal["approve", "reject"], request: Request):
+        data = await body(request, Review)
+        if action == "reject" and not data.note:
+            raise ApiError("请填写驳回原因。")
+        return {"afterSale": after_sales.review(str(case_id), action, data.note, return_address=data.returnAddress)}
 
     return router

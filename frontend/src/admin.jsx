@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { OrderCard, StoreError, price } from './storefront.jsx';
+import { AfterSalesAdmin, InventoryLog } from './operations.jsx';
 
 const blank = { sku: '', name: '', category: '', description: '', priceCents: 100, stock: 0, active: true, imageUrl: '' };
 
@@ -60,6 +61,7 @@ export function Admin({ request, onUpdate, logout }) {
   const [shipping, setShipping] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [revision, setRevision] = useState(0);
 
   async function load() {
     setError('');
@@ -102,23 +104,33 @@ export function Admin({ request, onUpdate, logout }) {
     <div className="store-toolbar admin-toolbar">
       <button className={tab === 'products' ? 'primary' : 'quiet-button'} onClick={() => setTab('products')} type="button">商品与库存</button>
       <button className={tab === 'orders' ? 'primary' : 'quiet-button'} onClick={() => setTab('orders')} type="button">订单履约</button>
+      <button className={tab === 'movements' ? 'primary' : 'quiet-button'} onClick={() => setTab('movements')} type="button">库存流水</button>
+      <button className={tab === 'after-sales' ? 'primary' : 'quiet-button'} onClick={() => setTab('after-sales')} type="button">售后管理</button>
       <a className="quiet-button store-anchor" href="#extensions">扩展管理</a>
-      <button className="quiet-button" type="button" onClick={load}>刷新</button>
+      <button className="quiet-button" type="button" onClick={() => { setRevision(value => value + 1); void load(); }}>刷新</button>
       {logout && <button className="quiet-button" type="button" onClick={logout}>退出后台</button>}
     </div>
     <StoreError text={error} />
-    {tab === 'products' ? <>
+    {tab === 'movements' && <InventoryLog request={request} products={products} revision={revision} />}
+    {tab === 'after-sales' && <AfterSalesAdmin request={request} revision={revision} onUpdate={() => {
+      void load();
+      return onUpdate();
+    }} />}
+    {tab === 'products' && <>
       {!editing && <button className="primary admin-create" type="button" onClick={() => setEditing(blank)}>新增商品</button>}
       {editing && <ProductForm key={editing.sku || 'new'} item={editing} save={save} close={() => setEditing(null)} busy={busy} />}
       <div className="store-stack">{products.map(item => <article className="store-card store-line" key={item.sku}>
         <div><h3>{item.name}</h3><p>{item.sku} · {item.category} · {price(item.priceCents)} · 库存 {item.stock} · {item.active ? '在售' : '已下架'}</p></div>
         <button className="quiet-button" type="button" disabled={busy} onClick={() => setEditing(item)}>编辑</button>
       </article>)}</div>
-    </> : <div className="store-stack">
+    </>}
+    {tab === 'orders' && <div className="store-stack">
       {!orders.length && <p className="store-empty">暂无已提交的订单。</p>}
       {orders.map(order => <OrderCard order={order} key={order.id}>
         {order.delivery && <p>{order.delivery.name} · {order.delivery.phone} · {order.delivery.address}</p>}
-        {order.status === 'paid' && (shipping === order.id
+        {order.status === 'paid' && (order.afterSale?.kind === 'cancel_paid' && order.afterSale.state === 'pending'
+          ? <button className="quiet-button" type="button" onClick={() => setTab('after-sales')}>处理取消申请</button>
+          : shipping === order.id
           ? <form className="ship-form" onSubmit={event => dispatch(event, order)}>
             <input name="carrier" aria-label="承运商" placeholder="承运商" required maxLength={100} />
             <input name="number" aria-label="运单号" placeholder="运单号" required maxLength={100} />

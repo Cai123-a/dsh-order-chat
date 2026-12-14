@@ -1,7 +1,7 @@
 import sqlite3
 from pathlib import Path
 
-from .database import connect
+from .database import connect, record_stock
 from .errors import ApiError
 
 
@@ -45,4 +45,21 @@ class Catalog:
                     if db.execute("SELECT 1 FROM products WHERE sku=?", (sku,)).fetchone():
                         raise ApiError("库存已变化，请刷新商品后再保存。", 409)
                     raise ApiError("商品不存在。", 404)
+            old_stock = 0 if create else fields["expectedStock"]
+            record_stock(db, sku, row["stock"] - old_stock, row["stock"], "initial" if create else "adjustment")
             return product(row)
+
+    def movements(self, sku: str, before: int | None = None) -> dict:
+        with connect(self.filename) as db:
+            rows = db.execute(
+                """SELECT stock_movements.*, products.name FROM stock_movements JOIN products USING(sku)
+                WHERE (? = '' OR sku = ?) AND (? IS NULL OR id < ?) ORDER BY id DESC LIMIT 41""",
+                (sku, sku, before, before),
+            ).fetchall()
+        items = [
+            {"id": row["id"], "sku": row["sku"], "name": row["name"], "delta": row["delta"],
+             "beforeStock": row["balance"] - row["delta"], "afterStock": row["balance"],
+             "reason": row["reason"], "orderNo": row["order_no"], "caseId": row["case_id"], "createdAt": row["created_at"]}
+            for row in rows[:40]
+        ]
+        return {"items": items, "nextBefore": items[-1]["id"] if len(rows) > 40 else None}

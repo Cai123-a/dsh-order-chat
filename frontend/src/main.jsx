@@ -260,7 +260,8 @@ function App() {
         {page === 'shop' && <Shop products={catalog} loading={!health} ask={ask} add={async sku => setCart(await api('/cart/' + sku, { quantity: 1 }))} />}
         {page === 'cart' && <CartPage cart={cart} request={api} update={setCart} />}
         {page === 'checkout' && health && <CheckoutPage key={draftId || 'cart'} draftId={draftId} request={api} onOrder={receivedOrder} />}
-        {page === 'orders' && <OrderPage orders={orders} action={orderAction} ask={ask} refresh={refreshCommerce} />}
+        {page === 'orders' && <OrderPage orders={orders} action={orderAction} ask={ask} refresh={refreshCommerce}
+          request={api} updateCase={(id, afterSale) => setOrders(old => old.map(order => order.id === id ? { ...order, afterSale } : order))} />}
         {operations && health && (health.adminProtected && !adminToken ? <AdminAccess unlock={unlock} />
           : page === 'extensions' ? <ExtensionCenter request={api} mode={health.mode} />
             : <Admin request={api} onUpdate={() => refreshCommerce().catch(failure => setError(failure.message))} logout={health.adminProtected ? logout : null} />)}

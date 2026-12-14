@@ -32,11 +32,18 @@ class DshTests(unittest.TestCase):
         order = client.post("/api/checkout", json=checkout_payload(client, draft["id"])).json()["order"]
 
         number = order["orderNo"]
+        client.post(f"/api/orders/{number}/pay").raise_for_status()
+        client.post(f"/api/orders/{number}/after-sale", json={
+            "kind": "cancel_paid", "reason": "PRIVATE-CASE-REASON",
+        }).raise_for_status()
         fixture.tool("mcp__OrderChat__get_order", {"order_no": number})
         fixture.reply("已查询订单 " + number)
         found = client.post("/api/chat", json={"message": "查一下 " + number})
         self.assertEqual(found.json()["reply"], "已查询订单 " + number)
-        self.assertIn(number, json.dumps(fixture.requests[-1]["messages"]))
+        messages = json.dumps(fixture.requests[-1]["messages"])
+        self.assertIn(number, messages)
+        self.assertIn("cancel_paid", messages)
+        self.assertNotIn("PRIVATE-CASE-REASON", messages)
 
         base = "/api/extensions"
         entries = [

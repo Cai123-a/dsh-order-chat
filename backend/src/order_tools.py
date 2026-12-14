@@ -35,7 +35,7 @@ def main() -> None:
 
     @service.tool()
     def get_order(order_no: str) -> str:
-        """用完整订单号查询一笔已确认订单。"""
+        """用完整订单号查询当前顾客的订单、物流和售后进度。"""
         return json.dumps(public_order(orders.get(order_no)), ensure_ascii=False)
 
     @service.tool()

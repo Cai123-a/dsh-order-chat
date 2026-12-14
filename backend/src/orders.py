@@ -1,14 +1,14 @@
 import json
 import sqlite3
 from hashlib import sha256
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated
 from uuid import uuid4
 
 from pydantic import BaseModel, Field, StringConstraints, TypeAdapter, ValidationError
 
-from .database import connect
+from .after_sales import latest_case
+from .database import change_stock, connect, utc_now
 from .errors import ApiError
 
 
@@ -26,15 +26,11 @@ OrderItems = Annotated[list[OrderItem], Field(min_length=1, max_length=MAX_ORDER
 ITEMS_ADAPTER = TypeAdapter(OrderItems)
 STAGES = {
     "pending_payment": "待付款", "paid": "待发货", "shipped": "待收货",
-    "completed": "已完成", "cancelled": "已取消", "confirmed": "旧版订单",
+    "completed": "已完成", "cancelled": "已取消", "refunded": "已退款", "confirmed": "旧版订单",
 }
 
 
-def utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-
-
-def _order(row: sqlite3.Row | None) -> dict | None:
+def _order(row: sqlite3.Row | None, db: sqlite3.Connection | None = None) -> dict | None:
     if row is None:
         return None
     return {
@@ -49,13 +45,17 @@ def _order(row: sqlite3.Row | None) -> dict | None:
         "discountCents": row["discount_cents"],
         "delivery": json.loads(row["delivery"]) if row["delivery"] else None,
         "tracking": json.loads(row["tracking"]) if row["tracking"] else None,
+        "afterSale": latest_case(db, row["id"]) if db is not None else None,
     }
 
 
 def public_order(order: dict | None) -> dict | None:
     if order is None:
         return None
-    return {key: value for key, value in order.items() if key != "delivery"}
+    public = {key: value for key, value in order.items() if key not in {"delivery", "afterSale"}}
+    case = order.get("afterSale")
+    public["afterSale"] = {key: case[key] for key in ("kind", "state", "refundCents")} if case else None
+    return public
 
 
 def _lines(db: sqlite3.Connection, items: list) -> list[dict]:
@@ -145,17 +145,18 @@ class Orders:
             if existing is not None:
                 if draft_id and existing["id"] != draft_id:
                     raise ApiError("结算请求已用于另一笔订单。", 409)
-                return _order(existing)
+                return _order(existing, db)
             items = self._checkout_items(db, draft_id)
             if not items:
                 raise ApiError("购物车为空。", 409)
             result = quote(_lines(db, items), coupon)
             if result["version"] != expected:
                 raise ApiError("商品价格或数量有变化，请核对最新结算金额。", 409)
-            for item in result["items"]:
-                db.execute("UPDATE products SET stock=stock-? WHERE sku=?", (item["quantity"], item["sku"]))
             now = utc_now()
             identifier = draft_id or str(uuid4())
+            number = "ORD-" + identifier.replace("-", "")[:12].upper()
+            for item in result["items"]:
+                change_stock(db, item["sku"], -item["quantity"], "checkout", number)
             values = (
                 json.dumps(result["items"], ensure_ascii=False), result["totalCents"],
                 now, self.customer_id, key, json.dumps(delivery, ensure_ascii=False),
@@ -168,7 +169,6 @@ class Orders:
                     (*values, identifier),
                 ).fetchone()
             else:
-                number = "ORD-" + identifier.replace("-", "")[:12].upper()
                 row = db.execute(
                     """INSERT INTO orders(items, total_cents, confirmed_at, customer_id, checkout_key, delivery,
                     shipping_cents, discount_cents, id, order_no, created_at, stage)
@@ -184,7 +184,7 @@ class Orders:
                 """SELECT * FROM orders WHERE order_no = ? AND confirmed_at IS NOT NULL
                 AND (customer_id IS ? OR customer_id IS NULL)""",
                 (order_no.strip().upper(), self.customer_id),
-            ).fetchone())
+            ).fetchone(), db)
 
     def recent(self, limit: int = 50, *, admin: bool = False) -> list[dict]:
         with connect(self.filename) as db:
@@ -193,7 +193,7 @@ class Orders:
             if not admin:
                 sql += " AND customer_id IS ?"
             rows = db.execute(sql + " ORDER BY confirmed_at DESC, rowid DESC LIMIT ?", args)
-            return [_order(row) for row in rows]
+            return [_order(row, db) for row in rows]
 
     def transition(self, order_no: str, action: str, tracking: dict | None = None) -> dict:
         previous, stage = {
@@ -206,14 +206,18 @@ class Orders:
             if row is None or (action != "ship" and row["customer_id"] != self.customer_id):
                 raise ApiError("订单不存在。", 404)
             if row["stage"] == stage:
-                return _order(row)
+                return _order(row, db)
             if row["stage"] != previous:
                 raise ApiError("订单当前状态不支持此操作。", 409)
+            if action == "ship" and db.execute(
+                "SELECT 1 FROM after_sales WHERE order_id=? AND kind='cancel_paid' AND state='pending'", (row["id"],),
+            ).fetchone():
+                raise ApiError("该订单有待审核的取消申请，请先处理售后。", 409)
             if action == "cancel":
                 for item in json.loads(row["items"]):
-                    db.execute("UPDATE products SET stock=stock+? WHERE sku=?", (item["quantity"], item["sku"]))
+                    change_stock(db, item["sku"], item["quantity"], "cancel_unpaid", row["order_no"])
             row = db.execute(
                 "UPDATE orders SET stage=?, tracking=COALESCE(?, tracking) WHERE id=? RETURNING *",
                 (stage, json.dumps(tracking, ensure_ascii=False) if tracking else None, row["id"]),
             ).fetchone()
-            return _order(row)
+            return _order(row, db)
