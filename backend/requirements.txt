@@ -1,5 +1,5 @@
 deepseek-harness-sdk==0.2.3a3
-anyio>=4,<5
+anyio>=4.16.0,<5
 fastapi>=0.115,<1
 httpx>=0.27.1,<1
 mcp>=1.26,<2
