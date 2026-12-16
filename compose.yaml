@@ -1,0 +1,16 @@
+services:
+  store:
+    build: .
+    init: true
+    ports:
+      - "127.0.0.1:${WEB_PORT:-5173}:3030"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      WEB_PORT: "${WEB_PORT:-5173}"
+      API_PORT: "3030"
+    volumes:
+      - store-data:/app/backend/data
+volumes:
+  store-data:

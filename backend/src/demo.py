@@ -83,7 +83,7 @@ def demo_reply(message: str, history: list[dict], turn_id: str, orders: Orders) 
             orders.create_draft(turn_id, items)
         except OrderError as error:
             return str(error)
-        return "订单草稿已生成。请核对商品和金额，点击「确认下单」提交。"
+        return "订单草稿已生成。请核对商品和金额，点击「去结算」填写收货信息并提交订单。"
     if re.search("确认|提交", message):
-        return "请在订单草稿卡片中点击「确认下单」，系统会显示正式订单号。"
+        return "请在订单草稿卡片中点击「去结算」，提交后即可查看正式订单号。"
     return "我可以帮你查看商品目录、准备订单或查询已确认的订单。试试「查看商品目录」或「查询最近订单」。"

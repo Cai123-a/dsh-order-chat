@@ -1,8 +1,91 @@
+![DSH AI Store · DeepSeek Harness](docs/cover.svg)
+
 # DSH AI 桌面商城
 
-一个以 **Python + FastAPI** 为后端、**React + Vite** 为前端的单店 AI 商城。顾客可以浏览商品、加购、结算和追踪订单，运营人员可以管理商品库存、录入发货和安装 MCP、Skill。AI 导购通过 **DeepSeek Harness Python SDK** 查询实时商品和订单，帮顾客筛选商品并准备可结算的草稿。
+[English](README.en.md) · [快速开始](#快速开始) · [系统截图](#系统截图) · [本体中心](#ontology-本体中心) · [项目架构](#项目架构) · [贡献指南](CONTRIBUTING.md) · [路线图](ROADMAP.md)
 
-[快速开始](#快速开始) · [系统截图](#系统截图) · [商城业务](#商城业务) · [项目架构](#项目架构) · [扩展管理](#扩展管理)
+[![CI](https://github.com/Cai123-a/dsh-order-chat/actions/workflows/ci.yml/badge.svg)](https://github.com/Cai123-a/dsh-order-chat/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/Cai123-a/dsh-order-chat)](https://github.com/Cai123-a/dsh-order-chat/releases/latest)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776ab)](backend/requirements.txt)
+[![Docker Compose](https://img.shields.io/badge/Docker-Compose-0878cf)](compose.yaml)
+[![License MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
+用 **Python / FastAPI** 和 **React / Vite** 实现的单店商城，展示如何把 **DeepSeek Harness（DSH）** 接入真实的订单流程。顾客可以在对话中选品、生成草稿，核对金额后自己提交订单。运营人员可以沿着订单明细查到具体规格和库存，再处理发货、退货和补货。
+
+**无需 API Key 即可体验。** 默认使用 SQLite、本地规则导购和模拟支付。接入模型后，DSH 通过 MCP 调用工具，按需加载 Skill。两种模式共用订单和库存数据。
+
+> [!IMPORTANT]
+> 仅供本地开发与测试。默认未设置 `STORE_ADMIN_TOKEN` 时，未登录访客可直接进入演示后台。请使用虚构收货信息，避免将开发服务暴露到公网。支付支持本地模拟和 Stripe 测试环境。
+
+## 快速开始
+
+### Docker Compose
+
+下载并解压 [最新版本](https://github.com/Cai123-a/dsh-order-chat/releases/latest) 的源码，或克隆本仓库。启动 Docker，在仓库根目录执行以下命令。需要 Compose 2.24 及以上版本，无需在宿主机安装 Python 和 Node.js。
+
+```bash
+docker compose up --build -d --wait
+```
+
+打开 [AI 导购](http://127.0.0.1:5173/#chat)，直接[跑通第一笔订单](#跑通第一笔订单)。用 `docker compose down` 停止服务并保留数据。[端口、数据卷和故障排查](docs/setup.md#docker-compose)
+
+### 本地开发
+
+后端使用 **Python 3.11+**，推荐 Python 3.12。前端使用 **Node.js 24 LTS（24.9 或更新版本）** 和 npm。
+
+先克隆仓库，进入项目根目录。已有代码可跳过这一步。
+
+```bash
+git clone https://github.com/Cai123-a/dsh-order-chat.git
+cd dsh-order-chat
+```
+
+**Windows PowerShell** 创建并激活虚拟环境
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+```
+
+**macOS / Linux** 创建并激活虚拟环境
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+```
+
+**安装依赖并启动**，以下命令适用于两种环境。
+
+```bash
+python -m pip install -r backend/requirements.txt
+npm ci
+npm run dev
+```
+
+打开 [http://127.0.0.1:5173](http://127.0.0.1:5173)。Vite 会把请求代理到本机 Python 服务。首次启动会自动建表。只启动后端时，激活虚拟环境后运行 `python -m backend`，服务默认监听 `127.0.0.1:3030`。
+
+如果端口已被占用或被 Windows 保留，可在 `.env` 设置 `WEB_PORT=3175` 后重启，使用新端口访问页面。
+
+### 跑通第一笔订单
+
+![动态演示，按预算选品、生成订单草稿、使用优惠券并查看 SKU 关系](docs/demo.gif)
+
+在同一浏览器里使用初始商品数据，保持游客状态即可完成下面的流程。
+
+| 步骤 | 操作 | 可以核对的结果 |
+| --- | --- | --- |
+| 选品 | 在 [AI 导购](http://127.0.0.1:5173/#chat) 输入「预算 100 元，有什么商品」 | 导购列出单价 ¥89 的无线鼠标 `MS-01` |
+| 生成草稿 | 输入「帮我下单 2 个无线鼠标」 | 草稿中有两件商品，此时尚未扣减库存 |
+| 提交订单 | 点「去结算」，填写测试地址，应用 `WELCOME10` 并提交 | 商品 ¥178 − 优惠 ¥10 + 运费 ¥10，待付款金额 ¥178 |
+| 履约 | 在「我的订单」模拟付款，再到「运营后台 → 商城运营 → 订单履约」录入承运商和运单号 | 返回导购输入完整订单号，可查到物流信息 |
+| 售后 | 确认收货后申请退回一件，在后台审核，提交退货运单后验收为可售 | 「库存流水」显示下单扣减 2 件，退货回补 1 件 |
+
+想看数据如何关联，可以复制订单号，到 [本体中心](http://127.0.0.1:5173/#admin/ontology) 按下文的步骤查询。想测试取消回补，可另建一笔待付款订单并取消。
+
+### 按需配置
+
+- [接入 DeepSeek Harness](docs/ai.md#接入-deepseek-harness) · [安装 MCP](docs/ai.md#安装-mcp) · [导入 Skill](docs/ai.md#导入-skill)
+- [员工权限](docs/setup.md#运营与权限) · [迁移 PostgreSQL](docs/setup.md#数据库升级) · [Stripe 测试支付](docs/setup.md#支付演练)
 
 ## 系统截图
 
@@ -20,17 +103,19 @@
 
 ## 商城业务
 
-| 顾客 | 运营 | AI 导购 |
-| --- | --- | --- |
-| 搜索商品、筛选分类、按价排序 | 新增或编辑商品、调整价格和可售库存、上下架 | 按用途和预算找商品，查询价格与库存 |
-| 加购、填写收货信息、应用优惠码并结算 | 查看订单、录入承运商和运单号 | 生成订单草稿，顾客可从对话进入结算 |
-| 模拟付款、取消待付款订单、查看物流并确认收货 | 安装、测试和启停 MCP 服务与 Skill | 按订单号查询状态和物流 |
-| 申请付款后取消或按件退货，查看售后进度 | 筛选库存流水、审核售后、逐项验收退货并核对退款 | 查询订单售后状态与退款金额 |
-| 注册登录、保存默认地址、收货后评价、提交客服工单 | 管理员工角色、查看操作记录、回复工单、创建优惠券 | 按游客、登录用户和员工分配可用扩展 |
+| 入口 | 主要任务 |
+| --- | --- |
+| 商城与账号 | 搜索、分类筛选、按价格排序、加购、保存地址、结算、查物流、确认收货、评价和提交工单 |
+| AI 导购 | 按预算查询商品、生成草稿、查询本人订单与售后进度 |
+| 后台 · 商城运营 | 管理商品和库存、核对收支、发货、审核售后、处理工单、发放优惠券和经营分析 |
+| 后台 · 技术配置 | 编辑 Ontology 对象与关系、发布规则、测试 MCP 服务、管理 Skill 和扩展使用范围 |
+| 后台 · 系统管理 | 分配员工角色、查看操作记录 |
 
-首次启动会导入四件示例商品。默认运费 ¥10，商品小计满 ¥299 免运费。优惠码 `WELCOME10` 在商品小计满 ¥100 时减 ¥10。付款由本地按钮模拟，发货时手工录入运单号。
+首次启动会导入四件示例商品。默认运费 ¥10，商品小计满 ¥299 免运费。优惠码 `WELCOME10` 在商品小计满 ¥100 时减 ¥10。注册或登录会合并当前浏览器游客的购物车与订单，登录会话有效期 24 小时。
 
 ## Ontology 本体中心
+
+例如，顾客问「我上次买的鼠标还有货吗？」订单明细保存成交时的价格和数量，库存记录反映当前可售量。本体把两者通过同一个 SKU 关联起来，让查询可以从历史订单走到当前库存。
 
 从 **运营后台 → 技术配置 → Ontology 本体** 进入。配置管理口令后使用口令或管理员账号访问。默认开发端口的入口为 [本体中心](http://127.0.0.1:5173/#admin/ontology)。
 
@@ -93,6 +178,27 @@ flowchart LR
     Orders -->|"读写订单"| DB
 ```
 
+### 从导购到成交
+
+```mermaid
+sequenceDiagram
+    actor C as 顾客
+    participant A as AI 导购
+    participant B as Python 订单模块
+    participant D as 数据库
+    C->>A: 帮我下单 2 个无线鼠标
+    A->>B: 请求生成草稿
+    B-->>C: 返回草稿，等待确认
+    C->>B: 填写地址、应用优惠并提交预览版本
+    B->>D: 事务内复核价格和库存
+    alt 预览有效且有货
+        B->>D: 扣减库存、保存成交快照
+        B-->>C: 返回待付款订单
+    else 价格发生变化或缺货
+        B-->>C: 提示重新核对商品
+    end
+```
+
 ### 对话编排
 
 游客对话保存在浏览器，登录账号保留最近 50 轮对话，刷新时从服务端同步。每条消息附带最近十条历史。单个后端进程可并行处理四个会话，同一顾客同一时间处理一条消息。页面通过 NDJSON 展示运行进度和最终回复，停止等待后已启动的后台任务可能继续执行到完成或超时。FastAPI 校验输入和读取已启用的扩展配置。DSH 模式下，后端通过 Python SDK 为每轮启动一个 `sdk-minimal` 进程，等待该轮结束后关闭进程。DSH 负责调用模型、执行模型选中的工具，并将工具结果交回模型生成回复。
@@ -115,143 +221,6 @@ flowchart LR
 
 库存、订单状态、售后状态和对应流水在同一个数据库事务提交。重复审核和验收不会重复退款或入库。退货验收流程参考了 Medusa 的收货与可售库存处理。[Medusa 退货管理](https://docs.medusajs.com/user-guide/orders/returns)
 
-### 扩展设计
-
-扩展管理支持安装、启停、使用范围、卸载和恢复。停用时可调整为含游客、仅登录用户或仅员工，启用前核对使用范围。卸载会在数据库中保留原配置，恢复后默认停用。配置凭据请使用专用环境变量。扩展安装后默认停用，启用后从下一轮 DSH 对话生效。MCP 适合接入库存、物流等能够查询或执行操作的服务。Skill 适合把业务步骤、回复格式和领域约定整理成可复用的 Markdown 指令。
-
-## 快速开始
-
-后端使用 **Python 3.11+**，推荐 Python 3.12。前端使用 **Node.js 24 LTS（24.9 或更新版本）** 和 npm。
-
-在项目根目录创建并激活 Python 虚拟环境。Windows PowerShell：
-
-```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-```
-
-macOS / Linux：
-
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-```
-
-激活虚拟环境后，安装依赖并启动前后端：
-
-```bash
-python -m pip install -r backend/requirements.txt
-npm ci
-npm run dev
-```
-
-打开 [http://127.0.0.1:5173](http://127.0.0.1:5173)。Vite 会把请求代理到本机 Python 服务。首次启动会自动建表。只启动后端时，激活虚拟环境后运行 `python -m backend`，服务默认监听 `127.0.0.1:3030`。
-
-如果端口已被占用或被 Windows 保留，可在 `.env` 设置 `WEB_PORT=3175` 后重启，使用新端口访问页面。
-
-默认配置下，未填写 API Key 时会进入「演示模式」，用本地规则处理示例请求。可以按以下顺序体验：
-
-1. 在商城选择商品加入购物车，或打开 **AI 导购**，发送「帮我下单 2 个无线鼠标」生成草稿。
-2. 进入结算页，填写测试收货信息并提交。到 **我的订单** 点击 **模拟付款**。
-3. 在 **运营后台 → 商城运营 → 订单履约** 录入测试运单，再回到 **我的订单** 查看物流、确认收货。
-4. 回到导购，发送「查询最近订单」或带上刚生成的订单号。
-5. 在 **我的订单** 对已付款订单申请取消，或对已发货订单申请退货。到 **运营后台 → 商城运营 → 售后管理** 审核，并在 **库存流水** 查看对应变动。
-
-应用默认监听本机回环地址。可在 `.env` 设置 `STORE_ADMIN_TOKEN` 并重启，为运营后台及扩展管理启用口令。未配置时可以直接操作本地演示后台。首次使用时可在「账号」注册。注册或登录会合并该浏览器当前游客的购物车与订单，登录会话有效期 24 小时。账号页支持保存默认地址、查看成长值和提交工单。
-
-## 运营与权限
-
-初次配置建议先填好 `STORE_ADMIN_TOKEN`。在「账号」注册员工后退出登录，使用管理口令进入「运营后台 → 系统管理 → 账号与审计」，给员工分配角色。修改角色会让原会话失效。口令留空时，未登录访问者拥有演示后台权限，仅适合可信的本地环境。
-
-| 角色 | 常用操作 |
-| --- | --- |
-| 商品运营 | 管理 SKU、款式组和规格，查看库存流水，按门槛、名额和有效期发放满减码 |
-| 仓配 | 按状态或订单号检索、发货、核对库存流水 |
-| 售后客服 | 查看订单，审核售后、质检退货、处理工单 |
-| 财务 | 查看累计测试收支和待核对记录，导出最近 200 笔流水 |
-| 管理员 | 全部管理功能，包括员工授权、操作记录以及 MCP 与 Skill 发布 |
-
-## 数据库升级
-
-默认使用 SQLite。首次启动会升级表结构，升级前请停服并备份 `backend/data`。可选用独立 PostgreSQL 数据库，在根目录 `.env` 设置 `STORE_POSTGRES_DSN` 和 `STORE_ADMIN_TOKEN`。新店直接启动即可。已有 SQLite 数据时，在首次启动 PostgreSQL 版前执行下列命令。
-
-```bash
-python -m backend.migrate backend/data/orders.sqlite
-```
-
-迁移工具先复制 SQLite 快照，再在临时副本上升级。目标库须为空，导入时核对各表行数和订单金额、库存、收支合计。用户需要重新登录。切回 SQLite 前需确认目标库没有新增交易。PostgreSQL 版使用事务级咨询锁串行处理跨表交易。
-
-## 支付演练
-
-默认使用本地模拟支付。可选用 Stripe Checkout 测试模式，在 `.env` 配置 `STRIPE_TEST_KEY`、`STRIPE_WEBHOOK_SECRET`、`STORE_ADMIN_TOKEN` 和实际前端端口 `WEB_PORT`。使用 Stripe CLI 将测试事件转发至本机后端，签名密钥使用该监听会话输出的值。
-
-```bash
-stripe listen --events checkout.session.completed --forward-to http://127.0.0.1:3030/api/stripe/events
-```
-
-服务端核对签名、订单号、币种和金额，按支付会话去重。后台定时查询未完成支付和退款状态。逾期到账进入退款队列，订单保持关闭。渠道退款成功后写入负数流水。请求连续失败 20 次的退款需要人工核对，可在经营看板查看未完成记录。测试期间保持原渠道配置直到全部交易完成。[Stripe Checkout](https://docs.stripe.com/api/checkout/sessions/create) · [事件签名](https://docs.stripe.com/webhooks/signature) · [退款](https://docs.stripe.com/api/refunds/create)
-
-当前定位为本地单仓测试商城。物流依赖人工录单，支付仅支持模拟与测试渠道。第三方 stdio MCP 以本机权限启动，限受信任的扩展。公开部署前还要落实运行隔离、独立员工认证策略、备份恢复演练和线上支付及物流联调。
-
-## 接入 DeepSeek Harness
-
-将 `.env.example` 复制为根目录的 `.env`（PowerShell 使用 `Copy-Item .env.example .env`，Bash 使用 `cp .env.example .env`）。填写自己的 [DeepSeek API Key](https://platform.deepseek.com/api_keys)，然后重启应用。
-
-```dotenv
-CHAT_MODE=dsh
-DEEPSEEK_API_KEY=填写你的密钥
-DSH_MODEL=deepseek-flash
-```
-
-| 变量 | 默认 | 说明 |
-| --- | --- | --- |
-| `CHAT_MODE` | `auto` | `auto` 有密钥即用 DSH，`dsh` 强制使用 DSH，`demo` 强制使用本地演示 |
-| `DEEPSEEK_API_KEY` | 空 | 后端读取的 DeepSeek 凭据 |
-| `DSH_MODEL` | `deepseek-flash` | DSH 调用的模型 ID |
-| `DEEPSEEK_BASE_URL` | 官方地址 | 自定义服务须兼容 Anthropic Messages，例如 `http://127.0.0.1:9000` |
-| `API_PORT` | `3030` | FastAPI 本地端口 |
-| `WEB_PORT` | `5173` | Vite 本地端口 |
-| `DSH_TIMEOUT_MS` | `45000` | 单次 DSH 对话的超时阈值，单位为毫秒 |
-
-`deepseek-harness-sdk` 固定为 `0.2.3a3`，随 Python 依赖安装匹配的 DSH 运行时。升级 SDK 后可运行 `npm run test:dsh` 验证工具与 Skill 的接入。`npm` 负责 React 前端依赖与联合启动脚本。[DeepSeek Harness 官方仓库](https://github.com/deepseek-ai/deepseek-harness) · [Python SDK](https://github.com/deepseek-ai/deepseek-harness/tree/master/python/sdk) · [DeepSeek Messages API](https://api-docs.deepseek.com/guides/anthropic_api/)
-
-## 扩展管理
-
-启动项目后，进入 **运营后台 → 技术配置**，选择 **MCP 服务** 或 **Skills**，也可以直接打开 [http://127.0.0.1:5173/#extensions](http://127.0.0.1:5173/#extensions)。
-
-### 安装 MCP
-
-1. 点 **添加 MCP**，设置一个唯一标识，例如 `inventory`。
-2. 选择 **Streamable HTTP** 并填入 MCP 地址，或选择 **stdio** 并填入可执行命令、逐行参数和可选的绝对工作目录。stdio 默认在后端数据目录启动。
-3. 保存后点 **测试连接** 查看工具列表，再点 **启用**。DSH 把工具以服务标识为命名空间挂载，例如 `mcp__inventory__lookup`。
-
-请求头或环境变量可传入 JSON 对象。凭据建议写在根目录 `.env`，在模块配置中用环境变量名引用，例如以下 HTTP 请求头：
-
-```json
-{"Authorization": "Bearer ${MCP_SERVICE_TOKEN}"}
-```
-
-设置或修改 `.env` 后重启后端。用仓库内的模拟 MCP 试用时，选择 stdio，命令填虚拟环境中 Python 可执行文件的绝对路径，参数填 `backend/test/mcp_fixture.py` 的绝对路径。该服务提供 `lookup` 工具。
-
-本后台随项目监听本机回环地址。stdio 服务以运行后端的用户身份启动，MCP 工具的业务权限由服务自己控制。仅接入你信任的服务。测试连接只读取服务身份和工具列表。
-
-### 导入 Skill
-
-在 **Skills** 页签点 **导入 Skill**，上传或粘贴带 YAML 元数据的 `SKILL.md`，安装后点 **启用**。例如：
-
-```markdown
----
-name: order-summary
-description: 为客户整理已确认订单的摘要
----
-
-先用订单工具核对订单号、商品和金额，再用三行中文总结。
-```
-
-DSH 会让模型发现并按需加载可自动调用的 Skill。也可在对话中输入 `/order-summary 帮我整理最近一笔订单`。元数据支持 `disable-model-invocation: true` 和 `user-invocable: false` 来控制调用方式。本版导入单文件 Markdown 指令。带有附属脚本或资源目录的 Skill 需要额外的资源加载实现。
-
-演示模式支持安装、管理和测试 MCP 连接。让助手调用扩展时，在 `.env` 配置 API Key 并启用 DSH 模式。[DSH MCP 客户端](https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/mcp/mcp-client) · [DSH Skill 工具](https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/skill/tool-skill)
-
 ## 代码结构与验证
 
 | 路径 | 用途 |
@@ -265,6 +234,7 @@ DSH 会让模型发现并按需加载可自动调用的 Skill。也可在对话�
 | [`extensions.py`](backend/src/extensions.py)、[`mcp.py`](backend/src/mcp.py) | 扩展配置校验、持久化及 MCP 连接测试 |
 | [`accounts.py`](backend/src/accounts.py)、[`management.jsx`](frontend/src/management.jsx) | 会话、角色、客服工单和经营看板 |
 | [`payments.py`](backend/src/payments.py)、[`migrations.py`](backend/src/migrations.py) | 支付渠道、异步退款、超时释放和表结构升级 |
+| [`ontology`](backend/src/ontology)、[`ontology.jsx`](frontend/src/ontology.jsx) | 模型、对象遍历、分析报表与图谱编辑 |
 | [`demo.py`](backend/src/demo.py) | 无密钥演示 |
 
 ```bash

@@ -1,0 +1,28 @@
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" width="1280" height="360" viewBox="0 0 1280 360">
+<title>DSH AI Store · DeepSeek Harness</title>
+<defs>
+ <linearGradient id="bg" x2="1" y2=".35"><stop stop-color="#062e2a"/><stop offset="1" stop-color="#095b4c"/></linearGradient>
+ <linearGradient id="face" x2=".8" y2="1"><stop stop-color="#ebfff4"/><stop offset="1" stop-color="#7fe1bf"/></linearGradient>
+ <pattern id="grid" width="44" height="24" patternUnits="userSpaceOnUse"><path d="M0 0L44 24M44 0L0 24" stroke="#a9f6d5" opacity=".11"/></pattern>
+ <g id="layer"><path d="M-138 0v15L0 89l138-74V0" fill="#109878"/><path d="M0 74v15l138-74V0" fill="#04705e"/><path d="M0-74L138 0 0 74-138 0Z" fill="url(#face)"/></g>
+</defs>
+<rect width="1280" height="360" fill="url(#bg)"/>
+<path fill="url(#grid)" d="M660 0h620v360H660z"/>
+<g transform="translate(66 49) scale(.66)">
+<rect width="96" height="96" rx="25" fill="#075846"/>
+<path d="M22 33h52v30a8 8 0 0 1-8 8H43L29 81V71a7 7 0 0 1-7-7z" fill="#eafff6"/>
+<path d="M36 40V29a12 12 0 1 1 24 0v11" fill="none" stroke="#81eac1" stroke-width="6" stroke-linecap="round"/>
+<path d="M32 58l16-9 16 9" stroke="#075846" fill="none" stroke-width="3"/>
+<g fill="#075846"><circle cx="32" cy="58" r="5"/><circle cx="48" cy="49" r="5"/><circle cx="64" cy="58" r="5"/></g></g>
+<g font-family="Arial, Helvetica, sans-serif">
+<text x="150" y="89" font-size="21" letter-spacing="3" font-weight="bold" fill="#a2f5cf">DEEPSEEK HARNESS</text>
+<text x="64" y="208" font-size="94" font-weight="bold" letter-spacing="-4" fill="white">DSH AI Store</text>
+<text x="69" y="278" font-size="26" fill="#c6ecdc">Python + FastAPI   ·   React   ·   MCP   ·   Ontology</text>
+</g>
+<g transform="translate(977 180)">
+<path d="M-260 40l110 60 313-168 92 50M-212-59l338 181 100-53" fill="none" stroke="#8fe9c0" stroke-width="2" stroke-dasharray="7 6"/>
+<g stroke="#175950" stroke-width="5" fill="#ffdb85"><circle cx="-260" cy="40" r="10"/><circle cx="255" cy="-18" r="10"/><circle cx="-212" cy="-59" r="10"/><circle cx="226" cy="69" r="10"/></g>
+<use xlink:href="#layer" y="58"/><use xlink:href="#layer"/><use xlink:href="#layer" y="-58"/>
+<path d="M-71-52L0-90 71-52 0-14z" stroke="#08745b" stroke-width="6" fill="none"/>
+<g fill="#075846"><circle cy="-90" r="12"/><circle cx="-71" cy="-52" r="12"/><circle cy="-14" r="12"/><circle cx="71" cy="-52" r="12"/></g>
+</g></svg>

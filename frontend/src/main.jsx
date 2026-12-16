@@ -1,7 +1,7 @@
 import { StrictMode, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  ArrowRight, ArrowUp, AudioLines, BookOpen, Check, ChevronRight, CircleAlert,
+  ArrowRight, ArrowUp, BookOpen, Check, ChevronRight, CircleAlert,
   Clock3, Headphones, Keyboard, LayoutGrid, Monitor, Mouse,
   UserRound, Package, PanelRight, Plus, ReceiptText, Settings, ShoppingBag, ShoppingCart, Sparkles,
 } from 'lucide-react';
@@ -267,7 +267,7 @@ function App() {
   return (
     <div className="app">
       <aside className="rail">
-        <div className="brand"><span className="brand-icon"><AudioLines size={22} /></span><strong>AI 桌面商城</strong></div>
+        <div className="brand"><span className="brand-icon"><img src="/logo.svg" width="100%" height="100%" alt="" /></span><strong>AI 桌面商城</strong></div>
         <nav className="store-nav" aria-label="商城导航">{links}</nav>
         <div className="rail-footer">
           <span><BookOpen size={14} /> DeepSeek Harness</span>
@@ -276,7 +276,7 @@ function App() {
       </aside>
       <main className="main">
         <header className="topbar">
-          <div><span className="mobile-brand"><AudioLines size={18} /></span><h1>{title}</h1></div>
+          <div><span className="mobile-brand"><img src="/logo.svg" width="100%" height="100%" alt="" /></span><h1>{title}</h1></div>
           <div className="top-actions">
             {page === 'chat' && <>
               <a className="quiet-button store-anchor" href="#account">人工客服</a>
