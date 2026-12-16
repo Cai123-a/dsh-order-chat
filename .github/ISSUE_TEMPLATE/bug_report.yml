@@ -1,0 +1,39 @@
+name: 故障反馈 · Bug report
+description: 报告可复现的问题。安全漏洞请遵循 SECURITY.md。
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请移除密钥、真实订单与个人信息。安全问题请参阅 [安全说明](https://github.com/Cai123-a/dsh-order-chat/blob/main/SECURITY.md)。
+  - type: input
+    id: version
+    attributes:
+      label: 版本或提交号 / Version
+      placeholder: v0.1.0
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: 运行环境 / Environment
+      description: 操作系统、浏览器、Docker 或本地开发、数据库与导购模式
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤 / Steps to reproduce
+      description: 从哪个页面开始，使用了哪个角色，输入了什么测试数据？
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 预期与实际结果 / Expected and actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 脱敏截图或错误信息 / Sanitized evidence

@@ -1,5 +1,5 @@
 <svg xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" width="1280" height="360" viewBox="0 0 1280 360">
-<title>DSH AI Store · DeepSeek Harness</title>
+<title>DSH Commerce · DeepSeek Harness</title>
 <defs>
  <linearGradient id="bg" x2="1" y2=".35"><stop stop-color="#062e2a"/><stop offset="1" stop-color="#095b4c"/></linearGradient>
  <linearGradient id="face" x2=".8" y2="1"><stop stop-color="#ebfff4"/><stop offset="1" stop-color="#7fe1bf"/></linearGradient>
@@ -16,8 +16,8 @@
 <g fill="#075846"><circle cx="32" cy="58" r="5"/><circle cx="48" cy="49" r="5"/><circle cx="64" cy="58" r="5"/></g></g>
 <g font-family="Arial, Helvetica, sans-serif">
 <text x="150" y="89" font-size="21" letter-spacing="3" font-weight="bold" fill="#a2f5cf">DEEPSEEK HARNESS</text>
-<text x="64" y="208" font-size="94" font-weight="bold" letter-spacing="-4" fill="white">DSH AI Store</text>
-<text x="69" y="278" font-size="26" fill="#c6ecdc">Python + FastAPI   ·   React   ·   MCP   ·   Ontology</text>
+<text x="64" y="208" font-size="78" font-weight="bold" letter-spacing="-3" fill="white">DSH Commerce</text>
+<text x="69" y="278" font-size="26" fill="#c6ecdc">Python + FastAPI   ·   React   ·   MCP   ·   Skills   ·   Ontology</text>
 </g>
 <g transform="translate(977 180)">
 <path d="M-260 40l110 60 313-168 92 50M-212-59l338 181 100-53" fill="none" stroke="#8fe9c0" stroke-width="2" stroke-dasharray="7 6"/>

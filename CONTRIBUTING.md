@@ -2,7 +2,11 @@
 
 [中文首页](README.md) · [English setup](README.en.md#quick-start) · [路线图](ROADMAP.md)
 
-先按[快速开始](README.md#快速开始)运行演示模式。没有写权限的贡献者可以 Fork 仓库，在自己的分支上提交修改，再向原仓库的 `main` 发起 Pull Request。
+先按[本地开发](docs/development.md#本地开发)准备依赖并运行演示模式。没有写权限的贡献者可以 Fork 仓库，在自己的分支上提交修改，再向原仓库的 `main` 发起 Pull Request。
+
+## 提交问题
+
+通过 [Issue 模板](https://github.com/Cai123-a/dsh-order-chat/issues/new/choose) 报告故障或建议新功能。漏洞详情请按 [安全说明](SECURITY.md) 私下报告。
 
 ## 从哪里改起
 

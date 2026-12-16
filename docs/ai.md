@@ -57,7 +57,11 @@ DSH_MODEL=deepseek-flash
 
 本后台随项目监听本机回环地址。stdio 服务以运行后端的用户身份启动，MCP 工具的业务权限由服务自己控制。仅接入你信任的服务。测试连接只读取服务身份和工具列表。
 
+![测试内置 MCP 示例的连接和工具列表](screenshots/mcp.png)
+
 ### 导入 Skill
+
+![在 Skills 页签导入 Markdown 指令](screenshots/skills.png)
 
 在 **Skills** 页签点 **导入 Skill**，上传或粘贴带 YAML 元数据的 `SKILL.md`，安装后点 **启用**。例如：
 

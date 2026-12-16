@@ -1,0 +1,22 @@
+name: 功能建议 · Feature request
+description: 描述使用场景和希望改善的体验。
+title: "[Feature] "
+body:
+  - type: textarea
+    id: situation
+    attributes:
+      label: 使用场景 / Use case
+      description: 哪类用户在什么操作中遇到了困难？请勿披露敏感信息。
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: 期望行为 / Desired behavior
+      description: 描述一次具体操作，以及如何判断需求已满足。
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 当前替代方法 / Alternatives
